@@ -12,5 +12,7 @@ Release-note draft for changes after v1.2.5.
 
 ## Fixed
 
+- Basic-block traces of x86 (WoW64) targets follow a function through API calls
+  that reach a system call instead of ending the target.
 - Injection no longer rejects a loaded DLL as an invalid module handle when the
   target's loader changes its module list during the check.

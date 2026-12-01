@@ -21,6 +21,8 @@
 
 ### Fixed
 
+- `veh_trace_basic_blocks` on an x86 (WoW64) target no longer ends the target when the traced function calls an API that reaches a system call (file, registry, wait and other kernel services). A single step into ntdll's transition to 64-bit code terminated the process, and the trace failed with `control_reader_aborted`. The trace now runs the system call without the trap flag, stops the thread with a free debug register where it returns, and steps on from there. Covered on x64 and x86 by `test/test_trace_system_call.py`.
+
 - Injection could report `LoadLibrary returned invalid module handle` for a DLL that had loaded, when the target's loader changed its module list during the check (`CreateToolhelp32Snapshot` `ERROR_BAD_LENGTH`). The check now retries the snapshot as documented.
 
 - A single step over `CPUID` no longer runs the next instruction too on a machine whose hypervisor intercepts `CPUID` (Hyper-V with virtualization-based security), which raised the single-step trap one instruction late. `veh_trace_basic_blocks` lost that instruction's step and merged both register changes into one event, and a user step, a breakpoint's step-over of its own instruction and the other trap-flag steps went one instruction too far. Where the debugger resumes a thread with the trap flag at a `CPUID`, it now runs that `CPUID` itself with the thread's leaf and subleaf and handles the trap the processor raises after it; a trap flag of the program's own still runs the `CPUID` on the processor. `RDTSC` and `XGETBV` were not affected. Covered on x64 and x86 for `veh_step_in`, a step from a breakpoint on a `CPUID`, and direct, batch and breakpoint-action traces with inline and file events.

@@ -2213,6 +2213,17 @@ bool VehHandler::StartTraceBasicBlocks(uint32_t threadId, uint64_t rangeStart, u
 	tb.returnAddress = returnAddress;
 	tb.externalStackPointer = 0;
 	tb.externalSteps = 0;
+	tb.systemCallEntry = tb.systemCallReturn = 0;
+	tb.systemCallReturnSlot = -1;
+#ifndef _WIN64
+	BOOL wow64 = FALSE;
+	if (IsWow64Process(GetCurrentProcess(), &wow64) && wow64) {
+		uint32_t entry = 0;
+		const auto* slot = reinterpret_cast<const uint8_t*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "Wow64Transition"));
+		if (slot && SafeCopyTraceCode(reinterpret_cast<uintptr_t>(slot), reinterpret_cast<uint8_t*>(&entry), sizeof(entry)))
+			tb.systemCallEntry = entry;
+	}
+#endif
 	tb.returnSnapshot = UINT32_MAX;
 	tb.stepsExecuted = 0;
 	tb.initialAddress = tb.currentBlock = tb.previousInstruction = tb.finalAddress = ip;
@@ -2277,6 +2288,56 @@ bool VehHandler::StartTraceBasicBlocks(uint32_t threadId, uint64_t rangeStart, u
 	tb.initialMemoryPending = tb.collectWindowActive;
 	tb.active.store(true, std::memory_order_release);
 	ResumeStoppedThread(threadId, false);
+	return true;
+}
+
+bool VehHandler::ArmTraceSystemCallReturn(CONTEXT& context) {
+#ifdef _WIN64
+	(void)context;
+	return false;
+#else
+	auto& tb = traceBasicBlocks_;
+	uint32_t returning = 0;
+	if (!SafeCopyTraceCode(context.Esp, reinterpret_cast<uint8_t*>(&returning), sizeof(returning)) || !returning)
+		return false;
+	for (int slot = 0; slot < 4; ++slot) {
+		if (context.Dr7 & (3u << (slot * 2)))
+			continue;
+		switch (slot) {
+		case 0: context.Dr0 = returning; break;
+		case 1: context.Dr1 = returning; break;
+		case 2: context.Dr2 = returning; break;
+		default: context.Dr3 = returning; break;
+		}
+		// local enable, execute, one byte
+		context.Dr7 = (context.Dr7 & ~(0xFu << (16 + slot * 4))) | (1u << (slot * 2));
+		context.Dr6 = 0;
+		context.EFlags &= ~0x100u;
+		context.ContextFlags |= CONTEXT_DEBUG_REGISTERS;
+		tb.systemCallReturn = returning;
+		tb.systemCallReturnSlot = slot;
+		return true;
+	}
+	return false;  // every debug register is taken: the step goes on (and may end the process)
+#endif
+}
+
+bool VehHandler::DisarmTraceSystemCallReturn(uint32_t tid, CONTEXT& context) {
+	auto& tb = traceBasicBlocks_;
+	const int slot = tb.systemCallReturnSlot;
+	if (slot < 0 || tid != tb.threadId || !(context.Dr6 & (1u << slot)))
+		return false;
+	switch (slot) {
+	case 0: context.Dr0 = 0; break;
+	case 1: context.Dr1 = 0; break;
+	case 2: context.Dr2 = 0; break;
+	default: context.Dr3 = 0; break;
+	}
+	context.Dr7 &= ~((3u << (slot * 2)) | (0xFu << (16 + slot * 4)));
+	context.Dr6 = 0;
+	context.ContextFlags |= CONTEXT_DEBUG_REGISTERS;
+	tb.systemCallReturn = 0;
+	tb.systemCallReturnSlot = -1;
 	return true;
 }
 
@@ -2381,6 +2442,10 @@ VehHandler::BasicTraceStepResult VehHandler::HandleBasicTraceSingleStep(
 			FinishBasicTrace(TraceBasicBlockStopReason::MaxSteps, addr, true);
 			return BasicTraceStepResult::Stop;
 		}
+		// A step into the WOW64 transition ends the process (the trap flag goes on into 64-bit code): the system
+		// call runs untraced and the trace steps on where it returns.
+		if (addr == tb.systemCallEntry && ArmTraceSystemCallReturn(*info->ContextRecord))
+			return BasicTraceStepResult::Continue;
 		info->ContextRecord->EFlags |= 0x100;
 		info->ContextRecord->Dr6 = 0;
 		return BasicTraceStepResult::Continue;
@@ -3002,6 +3067,11 @@ LONG VehHandler::HandleException(PEXCEPTION_POINTERS info) {
 	}
 
 	case EXCEPTION_SINGLE_STEP: { // 0x80000004 — TF 또는 HW BP
+		// A system call the trace ran untraced came back: stepping goes on from here (a trace that ended
+		// meanwhile only leaves the stop to clear)
+		if (DisarmTraceSystemCallReturn(tid, *info->ContextRecord) &&
+			!(traceBasicBlocks_.active.load(std::memory_order_acquire) && tid == traceBasicBlocks_.threadId))
+			return EXCEPTION_CONTINUE_EXECUTION;
 		// Basic-block tracing owns TF for one thread and must run before the
 		// generic rearm/HW/step paths consume this event.
 		if (traceBasicBlocks_.active.load(std::memory_order_acquire) &&

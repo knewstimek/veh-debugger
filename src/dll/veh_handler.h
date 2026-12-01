@@ -283,6 +283,11 @@ public:
 		uint64_t returnAddress = 0;
 		uint64_t externalStackPointer = 0;
 		uint64_t externalSteps = 0;
+		// WOW64: where ntdll's system call stubs enter 64-bit mode (ntdll!Wow64Transition), and the debug register
+		// slot (-1: none) that stops the thread where a system call it ran untraced returns
+		uint64_t systemCallEntry = 0;
+		uint64_t systemCallReturn = 0;
+		int systemCallReturnSlot = -1;
 		uint32_t returnSnapshot = UINT32_MAX;
 		std::vector<Instruction> instructions;
 		std::vector<uint64_t> staticBlockStarts;
@@ -563,6 +568,9 @@ private:
 	LONG HandleContinue(PEXCEPTION_POINTERS info);
 	enum class BasicTraceStepResult { NotActive, Continue, Stop };
 	BasicTraceStepResult HandleBasicTraceSingleStep(PEXCEPTION_POINTERS info, uint32_t tid, uint64_t addr);
+	// WOW64 system calls in a trace: run one untraced to its return / stop there (the slot is the trace thread's)
+	bool ArmTraceSystemCallReturn(CONTEXT& context);
+	bool DisarmTraceSystemCallReturn(uint32_t tid, CONTEXT& context);
 	// a CPUID a thread is about to step with the trap flag, run in place, and its trap handled (veh_handler.cpp)
 	void StepCpuids(PEXCEPTION_POINTERS info);
 	bool HandleBasicTraceException(PEXCEPTION_POINTERS info, uint32_t tid, uint64_t addr, DWORD code);

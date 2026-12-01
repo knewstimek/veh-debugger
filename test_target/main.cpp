@@ -156,6 +156,12 @@ __declspec(noinline) DWORD TraceExternalTailTarget() {
 	return reinterpret_cast<DWORD (*)()>(code)();
 }
 
+// A function-scoped trace follows Sleep down to its system call (on WoW64, ntdll's transition to 64-bit code).
+__declspec(noinline) DWORD TraceSystemCallTarget() {
+	Sleep(0);
+	return GetCurrentThreadId();
+}
+
 __declspec(noinline) void SymbolReloadMarker(int phase) {
     volatile int observed = phase;
     (void)observed;
@@ -245,6 +251,7 @@ int main(int argc, char* argv[]) {
 		TraceOverlapTarget();
 		TraceMidBlockTarget();
 		g_counter ^= static_cast<int>(TraceExternalExitTarget() ^ TraceExternalTailTarget());
+		g_counter ^= static_cast<int>(TraceSystemCallTarget());
 		g_scan_value += 1 + (g_search_marker[0] >> 7);  // +1; the read keeps the marker alive
 		SleepEx(interval, TRUE);  // alertable wait — APC 인젝션 테스트 가능
 	}
