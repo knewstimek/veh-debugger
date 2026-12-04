@@ -208,7 +208,7 @@ void McpServer::OnInitialize(const json& id, const json& params) {
 		}},
 		{"serverInfo", {
 			{"name", "veh-debugger"},
-			{"version", "1.2.5"}
+			{"version", "1.3.0"}
 		}},
 			{"instructions",
 				"Windows x86/x64 debugger. Lite exposes common session tools; use one veh_toolbox manifest for several schemas, or discover/describe/call others. veh_batch calls most tools by name. Inspection requires a stopped target."
@@ -1221,7 +1221,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			{"env", {{"type", "object"}, {"description", "Environment variables for the target, applied on top of the inherited parent environment (e.g. {\"ORACLE_M4_HOME\":\"C:/oracle\"}). Enables debugging headless processes configured via env vars. Also accepts an array of \"KEY=VALUE\" strings."}}},
 			{"stopOnEntry", {{"type", "boolean"}, {"description", "Stop at entry point (default: true)"}}},
 			{"runAsInvoker", {{"type", "boolean"}, {"description", "Bypass UAC elevation prompt by setting __COMPAT_LAYER=RunAsInvoker (default: false)"}}},
-			{"injectionMethod", {{"type", "string"}, {"enum", json::array({"auto", "createRemoteThread", "ntCreateThreadEx", "threadHijack", "queueUserApc", "importTable"})}, {"description", "DLL injection method (default: auto). Auto tries all methods in order. importTable: added to the EXE import table, loads before its static DLLs."}}},
+			{"injectionMethod", {{"type", "string"}, {"enum", json::array({"auto", "createRemoteThread", "ntCreateThreadEx", "threadHijack", "queueUserApc", "importTable"})}, {"description", "DLL injection method (default: auto). importTable is launch-only and must be selected explicitly."}}},
 			{"restoreImports", {{"type", "boolean"}, {"description", "importTable only: DLL restores the original import directory on load (default: false)."}}},
 			{"backend", {{"type", "string"}, {"description", "veh (default): inject the VEH DLL. Other names select veh-backends.json (or VEH_BACKENDS). External host backends create the process suspended without injection. Guest launch requires target_scope=guest and guest_launch=true in this local registry; inline agents cannot enable it."}}},
 			{"agent", {{"type", "string"}, {"description", "Path of an out-of-process agent to use instead of a registered backend name."}}},

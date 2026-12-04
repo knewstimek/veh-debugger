@@ -65,6 +65,9 @@ def run_dap(adapter):
         client = DapClient(adapter)
         try:
             client.initialize()
+            for options in ({"injectionMethod": "importTable"}, {"restoreImports": True}):
+                rejected = client.request("attach", options)
+                assert not rejected.get("success") and "only for launch" in rejected.get("message", ""), rejected
             rejected = client.request("launch", {"program": HOST, "args": [os.path.join(workdir, "never.txt")],
                                                  "restoreImports": True})
             assert not rejected.get("success") and "importTable" in rejected.get("message", ""), rejected

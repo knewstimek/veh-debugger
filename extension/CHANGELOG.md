@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-05
+
 ### Added
 
-- Launch-only `injectionMethod="importTable"` (MCP `veh_launch`, DAP `launch`) prepends the VEH DLL to the suspended EXE's import table so it loads before the EXE's static DLLs. Use it when such a DLL blocks remote threads or DLL loading. The launch succeeds when the DLL's pipe comes up (up to 15 s, failing at once if the target exits), even if the target holds the initialization thread. `stopOnEntry` is unchanged. Optional `restoreImports=true` makes the DLL restore the original import directory as soon as it loads. Not auto-selected; the DLL path must be ASCII or have an 8.3 name. Covered on x64, x86 and WoW64 by `test/test_mcp_import_preload.py`.
+- Launch-only `injectionMethod="importTable"` (MCP `veh_launch`, DAP `launch`) prepends the VEH DLL to the suspended EXE's import table so it loads before the EXE's static DLLs. Use it when such a DLL blocks remote threads or DLL loading. The launch succeeds when the DLL's pipe comes up (up to 15 s, failing at once if the target exits), even if the target holds the initialization thread. `stopOnEntry` is unchanged. Optional `restoreImports=true` makes the DLL restore the original import directory as soon as it loads. DAP attach rejects these launch-only options. The method is never auto-selected and the DLL path must be ASCII or have an 8.3 name. Covered on x64, x86 and WoW64 by `test/test_mcp_import_preload.py`.
 
 - Add independent `skills/veh` (built-in user-mode VEH DLL) and `skills/veh-backend` (external backend) agent skills. Load only the matching skill; each includes exception handling, execution evidence, cleanup and verified feedback without proprietary backend source. The backend skill distinguishes EPT execution hooks from direct code writes and forbids silently substituting the requested method. It also clarifies that exception auto-forwarding does not establish disabled observation or imply an observer-disable capability.
 
@@ -18,6 +20,10 @@
 - VM state `Fatal` (wire value 4): `veh_virtual_machine status` reports `fatal` for a VM halted by an unrecoverable error. Backends refuse commands that need it to run with `InvalidState`.
 - `veh_kd_connect` accepts `reply_timeout_ms` (default 5000), the wait for each stub reply; monitor commands and the breakpoint retry wait twice it.
 - Remote profiles: frontend `remote.heartbeat_ms` (default 10000) sets the heartbeat interval and is sent to the runner, which now drops an idle connection after 1.5 intervals instead of a fixed 15 s. Runner backend entries accept `detach_timeout_ms` (default 3000), the wait for the agent's Detach/Shutdown acknowledgement.
+
+### Changed
+
+- The default `lite` tool list keeps the same tool names. Its schema budget increases to 8,200 bytes to accommodate the new launch options.
 
 ### Fixed
 

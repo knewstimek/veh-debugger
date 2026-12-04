@@ -735,6 +735,17 @@ void DapServer::OnLaunch(const Request& req) {
 }
 
 void DapServer::OnAttach(const Request& req) {
+	if (req.arguments.value("injectionMethod", std::string{}) == "importTable" ||
+		req.arguments.value("restoreImports", false)) {
+		Response resp;
+		resp.request_seq = req.seq;
+		resp.command = "attach";
+		resp.success = false;
+		resp.message = "importTable and restoreImports are supported only for launch";
+		SendResponse(resp);
+		return;
+	}
+
 	const std::string scope = req.arguments.value("targetScope", "host");
 	if (scope != "host") {
 		Response resp;

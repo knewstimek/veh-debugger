@@ -248,6 +248,7 @@ function Invoke-ReleaseTests {
         'test/test_release_archives.py',
         'test/test_step.py',
         'test/test_stepin.py',
+        'test/test_dap_step_stress.py',
         'test/test_bp_masking.py',
         'test/test_batch.py',
         'test/test_batch_unified.py',
