@@ -112,10 +112,15 @@ never be included. The release gate rejects extra runtime entries.
 1. Review `git diff`, `git diff --check`, and the exact staged file list.
 2. Commit the release, push the intended branch, and verify the remote commit.
 3. Create GitHub release `vVERSION` with only the reviewed VSIX and binary ZIP.
-4. Publish that reviewed VSIX to Marketplace using the authenticated `vsce`
-   credential store or a protected environment variable. Never place the token in
-   documentation or command text.
-5. Verify the GitHub assets and Marketplace version after publication.
+4. Verify the published GitHub assets before attempting Marketplace publication.
+5. Publish the reviewed VSIX to Marketplace using the authenticated `vsce`
+   credential store or a protected environment variable. Keep the token out of
+   documentation and command text. Verify the public Marketplace version after upload.
+   If Marketplace rejects the upload because the publisher PAT has expired,
+   keep the verified GitHub release and finish with a warning. Report the GitHub
+   version, the Marketplace version observed before the attempt, and the skipped
+   Marketplace publication. The release can finish without renewing the PAT or
+   retrying the upload. Other Marketplace errors still fail the publish command.
 
 After reviewing and committing the prepared metadata, note, and automation changes,
 push the intended branch and use the guarded publish mode. It requires a completely
@@ -126,5 +131,6 @@ it reruns build and tests before creating any external release state:
 powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version VERSION -Publish
 ```
 
-If any verification fails, stop before publishing and fix the same release
-candidate. Do not silently increment or choose a version on the user's behalf.
+Fix any failed pre-publication check on the same release candidate before
+publishing. Report post-publication verification failures for the affected
+channel. Use the version chosen by the user.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Release publishing keeps a verified GitHub release when Marketplace rejects an expired publisher PAT and reports the skipped Marketplace upload.
+
 ## 1.3.0 - 2026-12-05
 
 ### Added

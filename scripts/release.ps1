@@ -246,6 +246,7 @@ function Invoke-ReleaseTests {
     $tests = @(
         'test/test_release_metadata.py',
         'test/test_release_archives.py',
+        'test/test_release_marketplace.py',
         'test/test_step.py',
         'test/test_stepin.py',
         'test/test_dap_step_stress.py',
@@ -322,6 +323,49 @@ function Invoke-ReleaseTests {
     )
 }
 
+function Publish-MarketplaceRelease {
+    param(
+        [Parameter(Mandatory = $true)][string]$VsixPath,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $marketplace = npx.cmd --yes '@vscode/vsce' show knewstimek.veh-debugger --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Marketplace pre-publication status check failed.' }
+    if ($marketplace.versions[0].version -ne $Version) {
+        $previousVersion = $marketplace.versions[0].version
+        # Windows PowerShell surfaces native stderr as error records. Inspect the
+        # publisher's response and exit code before deciding how to report it.
+        $savedErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $publishOutput = @(npx.cmd --yes '@vscode/vsce' publish --packagePath $VsixPath 2>&1)
+            $publishExitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $savedErrorActionPreference
+        }
+        $publishText = ($publishOutput | ForEach-Object { $_.ToString() }) -join "`n"
+        if ($publishExitCode -ne 0) {
+            if ($publishText -match 'The Personal Access Token used has expired|You''re using an expired Personal Access Token') {
+                Write-Warning "Marketplace publication skipped: the publisher PAT expired. Marketplace version: $previousVersion."
+                return
+            }
+            if ($env:VSCE_PAT) { $publishText = $publishText.Replace($env:VSCE_PAT, '[redacted]') }
+            throw "Marketplace publication failed (exit code $publishExitCode):`n$publishText"
+        }
+        for ($attempt = 1; $attempt -le 60; $attempt++) {
+            $marketplace = npx.cmd --yes '@vscode/vsce' show knewstimek.veh-debugger --json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Marketplace post-publication status check failed.' }
+            if ($marketplace.versions[0].version -eq $Version) { break }
+            if ($attempt -lt 60) { Start-Sleep -Seconds 15 }
+        }
+    }
+    if ($marketplace.versions[0].version -ne $Version) {
+        throw "Marketplace latest version is $($marketplace.versions[0].version), expected $Version."
+    }
+    Write-Host "Marketplace v$Version verified."
+}
+
 function Publish-Release {
     if ($SkipTests) {
         throw '-SkipTests cannot be combined with -Publish.'
@@ -396,6 +440,7 @@ function Publish-Release {
                 ($assetNames -join "`n") -ne ($expectedNames -join "`n")) {
                 throw 'Published GitHub Release metadata or asset set is incorrect.'
             }
+            Write-Host "GitHub $tag assets verified."
         }
         finally {
             $resolvedVerifyDirectory = [System.IO.Path]::GetFullPath($verifyDirectory)
@@ -406,21 +451,7 @@ function Publish-Release {
         }
     }
     if ($PSCmdlet.ShouldProcess($vsixPath, 'Publish the reviewed VSIX to Marketplace')) {
-        $marketplace = npx.cmd --yes '@vscode/vsce' show knewstimek.veh-debugger --json | ConvertFrom-Json
-        if ($LASTEXITCODE -ne 0) { throw 'Marketplace pre-publication status check failed.' }
-        if ($marketplace.versions[0].version -ne $Version) {
-            npx.cmd --yes '@vscode/vsce' publish --packagePath $vsixPath
-            if ($LASTEXITCODE -ne 0) { throw 'Marketplace publication failed.' }
-            for ($attempt = 1; $attempt -le 60; $attempt++) {
-                $marketplace = npx.cmd --yes '@vscode/vsce' show knewstimek.veh-debugger --json | ConvertFrom-Json
-                if ($LASTEXITCODE -ne 0) { throw 'Marketplace post-publication status check failed.' }
-                if ($marketplace.versions[0].version -eq $Version) { break }
-                if ($attempt -lt 60) { Start-Sleep -Seconds 15 }
-            }
-        }
-        if ($marketplace.versions[0].version -ne $Version) {
-            throw "Marketplace latest version is $($marketplace.versions[0].version), expected $Version."
-        }
+        Publish-MarketplaceRelease -VsixPath $vsixPath -Version $Version
     }
 }
 
