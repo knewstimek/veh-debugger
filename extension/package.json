@@ -157,14 +157,27 @@
             }
           },
           "attach": {
-            "required": [
-              "processId"
-            ],
             "properties": {
               "processId": {
                 "type": "number",
-                "description": "Host or guest process ID to attach to",
+                "description": "Host or guest process ID. Omit when using processName.",
                 "default": 0
+              },
+              "processName": {
+                "type": "string",
+                "description": "For local attach, wait for a new process with this exact executable filename, ignoring case."
+              },
+              "attachTimeoutMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 10000,
+                "description": "Maximum process-name wait in milliseconds."
+              },
+              "attachPollIntervalMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 50,
+                "description": "Interval between process-name scans in milliseconds."
               },
               "targetScope": {
                 "type": "string",

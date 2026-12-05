@@ -1,4 +1,5 @@
 #include "dap_server.h"
+#include "attach_wait.h"
 #include "expr_eval.h"
 #include "pipe_client.h"
 #include "logger.h"
@@ -747,6 +748,17 @@ void DapServer::OnAttach(const Request& req) {
 	}
 
 	const std::string scope = req.arguments.value("targetScope", "host");
+	AttachWait wait;
+	std::string waitError;
+	if (!wait.Parse(req.arguments, "processId", scope == "host", waitError)) {
+		Response resp;
+		resp.request_seq = req.seq;
+		resp.command = "attach";
+		resp.success = false;
+		resp.message = waitError;
+		SendResponse(resp);
+		return;
+	}
 	if (scope != "host") {
 		Response resp;
 		resp.request_seq = req.seq;
@@ -768,7 +780,20 @@ void DapServer::OnAttach(const Request& req) {
 		SendResponse(resp);
 		return;
 	}
-	targetPid_ = req.arguments.value("processId", 0);
+	AttachProcessHandle process(nullptr, &CloseHandle);
+	if (!wait.processName.empty()) {
+		process = WaitForAttachProcess(wait, waitError);
+		if (!process) {
+			Response resp;
+			resp.request_seq = req.seq;
+			resp.command = "attach";
+			resp.success = false;
+			resp.message = waitError;
+			SendResponse(resp);
+			return;
+		}
+	}
+	targetPid_ = process ? GetProcessId(process.get()) : req.arguments.value("processId", 0);
 	injectionMethod_ = ParseInjectionMethod(req.arguments.value("injectionMethod", "auto"));
 
 	// Module-load breakpoints also work in attach mode (catches future loads).

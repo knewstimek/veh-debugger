@@ -633,6 +633,8 @@ For handler-focused work, `target_window={address,occurrence,before_steps,after_
 
 To start and inspect a target in one round trip, put `veh_launch` (or `veh_attach`) in the first top-level step. This is only valid when no session is active and cannot be combined with `inputs`; later and nested lifecycle operations remain rejected.
 
+Local `veh_attach` and DAP `attach` accept `processName` in place of the PID. They record existing instances by case-insensitive executable filename, then scan for a new instance at `attachPollIntervalMs` (default 50) until `attachTimeoutMs` (default 10000). Multiple new matches in one scan require an explicit PID. The timeout covers process discovery and waiting for the Windows loader to make `kernel32.dll` available. Use `test/test_attach_wait.py` to verify starting the process after the wait begins through DAP, direct MCP and first-step batch. Breakpoint actions exclude session starts because they run in an active session.
+
 ```json
 {"steps":[{"tool":"veh_launch","args":{"program":"sample.exe","stopOnEntry":true},"result_fields":["success","pid"]},{"tool":"veh_modules","args":{}}]}
 ```

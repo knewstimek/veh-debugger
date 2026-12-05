@@ -1,11 +1,16 @@
 #include "injector.h"
+#include "attach_wait.h"
 #include "logger.h"
 #include "preload_import.h"
 #include <tlhelp32.h>
 #include <psapi.h>
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <set>
+#include <thread>
 
 // NtCreateThreadEx 타입 정의
 #ifndef NTSTATUS
@@ -30,6 +35,136 @@ typedef NTSTATUS(NTAPI* NtCreateThreadEx_t)(
 );
 
 namespace veh {
+
+bool AttachWait::Parse(const nlohmann::json& args, const char* pidKey, bool local, std::string& error) {
+	const bool hasName = args.contains("processName");
+	if (!hasName && !args.contains("attachTimeoutMs") && !args.contains("attachPollIntervalMs"))
+		return true;
+	if (!local) {
+		error = "Process-name attach is supported only by the local VEH debugger";
+		return false;
+	}
+	if (!hasName || !args["processName"].is_string() || args.contains(pidKey)) {
+		error = "Process-name attach requires processName and omits " + std::string(pidKey);
+		return false;
+	}
+	const auto& name = args["processName"].get_ref<const std::string&>();
+	if (name.empty() || name.find_first_of("/\\:") != std::string::npos ||
+		name.find('\0') != std::string::npos) {
+		error = "processName must be an executable filename";
+		return false;
+	}
+	processName = std::filesystem::u8path(name).wstring();
+
+	const auto parseMilliseconds = [&](const char* key, int& result) {
+		const auto it = args.find(key);
+		if (it == args.end()) return true;
+		if (it->is_number_integer() && *it > 0 && *it <= (std::numeric_limits<int>::max)()) {
+			result = it->get<int>();
+			return true;
+		}
+		error = std::string(key) + " must be a positive integer in milliseconds";
+		return false;
+	};
+	return parseMilliseconds("attachTimeoutMs", timeoutMs) &&
+		parseMilliseconds("attachPollIntervalMs", intervalMs);
+}
+
+static bool FindNamedProcesses(const std::wstring& name, std::vector<DWORD>& pids, std::string& error) {
+	HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (raw == INVALID_HANDLE_VALUE) {
+		error = "Could not enumerate local processes (Win32 error " + std::to_string(GetLastError()) + ")";
+		return false;
+	}
+	AttachProcessHandle snapshot(raw, &CloseHandle);
+	PROCESSENTRY32W entry{};
+	entry.dwSize = sizeof(entry);
+	if (!Process32FirstW(snapshot.get(), &entry)) {
+		error = "Could not read local process list (Win32 error " + std::to_string(GetLastError()) + ")";
+		return false;
+	}
+	pids.clear();
+	do {
+		if (CompareStringOrdinal(entry.szExeFile, -1, name.c_str(), -1, TRUE) == CSTR_EQUAL)
+			pids.push_back(entry.th32ProcessID);
+	} while (Process32NextW(snapshot.get(), &entry));
+	const DWORD code = GetLastError();
+	if (code != ERROR_NO_MORE_FILES) {
+		error = "Could not complete local process scan (Win32 error " + std::to_string(code) + ")";
+		return false;
+	}
+	return true;
+}
+
+static bool IsAttachLoaderReady(DWORD pid) {
+	HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+	if (raw == INVALID_HANDLE_VALUE) return false;
+	AttachProcessHandle snapshot(raw, &CloseHandle);
+	MODULEENTRY32W module{};
+	module.dwSize = sizeof(module);
+	if (!Module32FirstW(snapshot.get(), &module)) return false;
+	do {
+		if (CompareStringOrdinal(module.szModule, -1, L"kernel32.dll", -1, TRUE) == CSTR_EQUAL)
+			return true;
+	} while (Module32NextW(snapshot.get(), &module));
+	return false;
+}
+
+AttachProcessHandle WaitForAttachProcess(const AttachWait& options, std::string& error) {
+	using Clock = std::chrono::steady_clock;
+	const auto deadline = Clock::now() + std::chrono::milliseconds(options.timeoutMs);
+	const auto interval = std::chrono::milliseconds(options.intervalMs);
+	std::vector<DWORD> existing;
+	if (!FindNamedProcesses(options.processName, existing, error))
+		return {nullptr, &CloseHandle};
+	LOG_INFO("Waiting for a process by executable name");
+
+	std::vector<DWORD> candidates;
+	while (Clock::now() < deadline) {
+		if (!FindNamedProcesses(options.processName, candidates, error)) break;
+		candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](DWORD pid) {
+			return std::find(existing.begin(), existing.end(), pid) != existing.end();
+		}), candidates.end());
+		if (Clock::now() >= deadline) break;
+		if (candidates.size() > 1) {
+			error = "Multiple new processes match processName. Specify a PID to select one.";
+			break;
+		}
+
+		if (!candidates.empty()) {
+			const DWORD pid = candidates.front();
+			AttachProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid),
+				&CloseHandle);
+			if (process) {
+				wchar_t image[32768];
+				DWORD length = _countof(image);
+				if (QueryFullProcessImageNameW(process.get(), 0, image, &length)) {
+					const wchar_t* filename = wcsrchr(image, L'\\');
+					if (CompareStringOrdinal(filename ? filename + 1 : image, -1,
+						options.processName.c_str(), -1, TRUE) == CSTR_EQUAL &&
+						IsAttachLoaderReady(pid) && WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT &&
+						Clock::now() < deadline)
+						return process;
+				} else if (WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT) {
+					error = "Could not verify the executable name for PID " + std::to_string(pid);
+					break;
+				}
+			} else {
+				const DWORD code = GetLastError();
+				if (code != ERROR_INVALID_PARAMETER) {
+					error = "OpenProcess failed for PID " + std::to_string(pid) +
+						" (Win32 error " + std::to_string(code) + ")";
+					break;
+				}
+			}
+		}
+		std::this_thread::sleep_until((std::min)(deadline, Clock::now() + interval));
+	}
+
+	if (error.empty())
+		error = "Timed out waiting for a new attach-ready process after " + std::to_string(options.timeoutMs) + " ms";
+	return {nullptr, &CloseHandle};
+}
 
 InjectionMethod ParseInjectionMethod(const std::string& str) {
 	if (str == "createRemoteThread") return InjectionMethod::CreateRemoteThread;

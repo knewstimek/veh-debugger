@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Local VS Code attach and MCP `veh_attach` can wait for a new instance of an executable. Set `processName` to its filename, omit the PID, and optionally set `attachTimeoutMs` (10,000 by default) and `attachPollIntervalMs` (50 by default). Existing instances are skipped.
+
 ### Changed
 
 - Release publishing keeps a verified GitHub release when Marketplace rejects an expired publisher PAT and reports the skipped Marketplace upload.

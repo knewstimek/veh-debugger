@@ -1202,9 +1202,12 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
         }}};
 	std::vector<ToolDef> tools = {
 		Tool(&McpServer::ToolAttach, "session", kLite | kInteractive, false,
-			{{"name", "veh_attach"}, {"description", "Attach to a host/guest process or a VM. Host/guest requires pid; target_scope=vm omits pid and requires external VM metadata. Replaces the session after argument validation; a remote attach opens the new work first, so a single-session backend refuses it (backend_busy) until veh_detach. Default VEH requires a running host process."},
+			{{"name", "veh_attach"}, {"description", "Attach to a process or VM. Local VEH can wait for processName to start. On backend_busy, use veh_detach first."},
 		 {"inputSchema", {{"type", "object"}, {"properties", {
-			{"pid", {{"type", "integer"}, {"description", "Required for host/guest process scope; omit for vm scope"}}},
+			{"pid", {{"type", "integer"}, {"description", "Omit for processName or VM."}}},
+			{"processName", {{"type", "string"}, {"description", "Exact local executable filename."}}},
+			{"attachTimeoutMs", {{"type", "integer"}, {"minimum", 1}, {"default", 10000}}},
+			{"attachPollIntervalMs", {{"type", "integer"}, {"minimum", 1}, {"default", 50}}},
 			{"backend", {{"type", "string"}, {"description", "veh (default): inject the VEH DLL. Any other name: an out-of-process agent registered in veh-backends.json next to the server (or VEH_BACKENDS); nothing is injected. The response's backend.unsupported lists tool families the backend cannot serve."}}},
 			{"agent", {{"type", "string"}, {"description", "Path of an out-of-process agent to use instead of a registered backend name. Process agent: --pid <pid> --pipe <name> [agent_args]; VM scope omits --pid."}}},
 			{"target_scope", {{"type", "string"}, {"enum", json::array({"host", "guest", "vm"})}, {"description", "host default or backend scope; guest validates PID/width; vm omits PID. VM launch unsupported; guest launch requires registered local opt-in."}}},

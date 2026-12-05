@@ -3,6 +3,7 @@
 #include "batch_executor.h"
 #include "trace_basic_blocks_tool.h"
 #include "assembler.h"
+#include "adapter/attach_wait.h"
 #include "adapter/disassembler.h"
 #include "common/logger.h"
 #include <sstream>
@@ -200,6 +201,15 @@ json McpServer::ToolAttach(const json& args) {
     std::optional<DebugSession::ExternalAgent> agent;
     if(std::string error;!ResolveBackend(args,agent,error))return {{"error",error}};
     const bool vm=agent&&agent->vmTarget;
+    AttachWait wait;
+    std::string waitError;
+    if (!wait.Parse(args, "pid", !agent, waitError)) return {{"error", waitError}};
+    AttachProcessHandle process(nullptr, &CloseHandle);
+    if (!wait.processName.empty()) {
+        process = WaitForAttachProcess(wait, waitError);
+        if (!process) return {{"error", waitError}};
+        pid = GetProcessId(process.get());
+    }
     if(vm&&pid)return {{"error","VM attachment has no OS PID; omit pid"}};
     if(!vm&&!pid)return {{"error","pid is required for host/guest attachment"}};
 	if (session_.IsAttached() && !(agent && agent->remote)) {
