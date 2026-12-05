@@ -432,6 +432,15 @@ These WinAPI functions are replaced with inline TEB field access (no function ca
 
 ## Detach / Re-attach
 
+### Local attach by executable name
+
+DAP `attach` and MCP `veh_attach` can use a case-insensitive `processName` for a
+new local instance. A shared Windows process scan records the existing matching
+PIDs and excludes them for the duration of the request. A single monotonic
+deadline covers process discovery and loader readiness. A unique new match
+enters the normal PID-based attach flow once its module snapshot includes
+`kernel32.dll`. Multiple new matches in a scan require an explicit PID.
+
 ### Detach Flow
 1. `RemoveAll()` -- restore original bytes for all SW BPs
 2. `HwBreakpointManager::RemoveAll()` -- clear DR0-DR7

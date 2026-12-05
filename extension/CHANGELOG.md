@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.3.1 - 2026-12-05
+
 ### Added
 
 - Local VS Code attach and MCP `veh_attach` can wait for a new instance of an executable. Set `processName` to its filename, omit the PID, and optionally set `attachTimeoutMs` (10,000 by default) and `attachPollIntervalMs` (50 by default). Existing instances are skipped.
