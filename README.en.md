@@ -260,6 +260,23 @@ Add to `.vscode/launch.json`:
 }
 ```
 
+**Wait for a new local process**
+
+```json
+{
+    "type": "veh",
+    "request": "attach",
+    "name": "VEH Debug - Wait for Process",
+    "processName": "test_target.exe",
+    "attachTimeoutMs": 10000,
+    "attachPollIntervalMs": 50
+}
+```
+
+Start this configuration before starting the target. The adapter matches the executable filename case-insensitively, skips instances already running when the wait begins, and attaches when a new instance's loader is ready. If one scan finds several new instances, select one by `processId`.
+
+The timeout defaults to 10,000 ms, and the polling interval defaults to 50 ms. Omit `processId` when using `processName`. MCP accepts the same options through `veh_attach(processName="test_target.exe", attachTimeoutMs=10000, attachPollIntervalMs=50)`.
+
 ### 2. TCP Mode (Local)
 
 ```bash
@@ -407,7 +424,7 @@ The table below documents the complete public tool surface. Treat the running se
 |------|------|-------------|
 | `veh_toolbox` | `operation, tool?, arguments?, profile?, query?, schema_handle?` | Lazy gateway for tools not eager in the active profile. Search, describe, and call tools; reuse a `describe` response's `schema_handle` for a short unchanged check. |
 | `veh_virtual_machine` | `operation, cpu?, max_instructions?, duration_ms?, cpl_mask?, cr3_roots?, rip_begin?, rip_end?` | Explicit whole-VM control and paused-vCPU trace; manual calls only |
-| `veh_attach` | `pid?, backend?/agent?, agent_args?, target_scope?` | VEH injection or external backend attach; guest PIDs require guest scope and backend validation. VM attachment omits pid. |
+| `veh_attach` | `pid?, processName?, attachTimeoutMs?, attachPollIntervalMs?, backend?/agent?, agent_args?, target_scope?` | Local VEH attaches by PID or waits for a new process. Guest attach requires a PID and backend validation. VM attachment omits the PID. |
 | `veh_launch` | `program, args?, stopOnEntry?, cwd?, env?, injectionMethod?, restoreImports?, backend?/agent?, target_scope?` | Create/attach a host process with optional cwd/env; registered local guest_launch backends support verified guest entry launch; remote guest/DAP remain attach-only |
 | `veh_detach` | `abandon?, expected_session_generation?, expected_pid?` | Normal detach retains the session on cleanup failure. After failed detach, explicit identity-guarded abandonment retires only a local external attach session, without backend control commands; cleanup and target state remain unconfirmed. See [recovery contract](docs/DEVELOPMENT_TOOLS.md). |
 | `veh_terminate` | `exitCode?` | Kill the target from **inside** (the injected DLL calls `TerminateProcess` on its own process). Works even on self-protected targets that deny external `taskkill`/`OpenProcess` (deny-DACL or higher integrity), since a process's own handle always has terminate rights. Auto-detaches afterward. Replaces the `WM_CLOSE->detach->taskkill` dance. |

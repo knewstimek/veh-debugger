@@ -77,12 +77,30 @@ Add to `.vscode/launch.json`:
 }
 ```
 
+### Wait for a new local process
+
+```json
+{
+    "type": "veh",
+    "request": "attach",
+    "name": "VEH Attach - Wait for Process",
+    "processName": "test_target.exe",
+    "attachTimeoutMs": 10000,
+    "attachPollIntervalMs": 50
+}
+```
+
+Start debugging before starting the target. The debugger matches the executable filename case-insensitively and skips instances already running when the wait begins. It attaches when a new instance's loader is ready. If one scan finds several new instances, specify a `processId` to select one. MCP's `veh_attach` accepts the same wait options.
+
 ## Configuration
 
 | Property | Type | Description |
 |----------|------|-------------|
 | `program` | string | Path to executable (launch only) |
-| `processId` | number | PID to attach to (attach only) |
+| `processId` | number | PID to attach to (attach only). Omit with `processName`. |
+| `processName` | string | Executable filename to watch for (local attach only) |
+| `attachTimeoutMs` | integer | Maximum wait for a new instance to become ready, default 10000 ms |
+| `attachPollIntervalMs` | integer | Interval between process scans, default 50 ms |
 | `args` | string[] | Command line arguments |
 | `stopOnEntry` | boolean | Break at entry point |
 | `injectionMethod` | string | `auto` / `createRemoteThread` / `ntCreateThreadEx` / `threadHijack` / `queueUserApc` / `importTable` (launch only: loads before the EXE's static DLLs) |

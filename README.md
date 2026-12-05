@@ -267,6 +267,23 @@ npm run compile
 ```
 - `processId`: 대상 프로세스 PID (작업 관리자에서 확인)
 
+**아직 실행하지 않은 로컬 프로세스에 붙기**
+
+```json
+{
+    "type": "veh",
+    "request": "attach",
+    "name": "VEH Debug - Wait for Process",
+    "processName": "test_target.exe",
+    "attachTimeoutMs": 10000,
+    "attachPollIntervalMs": 50
+}
+```
+
+이 구성을 먼저 시작한 뒤 대상 프로그램을 실행합니다. 대소문자를 구분하지 않는 실행 파일 이름으로 찾으며, 대기 시작 시점에 이미 실행 중인 인스턴스는 건너뜁니다. 새 인스턴스의 로더가 준비되는 첫 스캔에서 연결을 시작합니다. 같은 스캔에 새 후보가 둘 이상이면 오류가 반환되며, 원하는 `processId`를 지정해 연결할 수 있습니다.
+
+`attachTimeoutMs`와 `attachPollIntervalMs`의 기본값은 각각 10000ms와 50ms입니다. `processName`을 쓸 때는 `processId`를 생략합니다. MCP에서는 같은 옵션을 `veh_attach(processName="test_target.exe", attachTimeoutMs=10000, attachPollIntervalMs=50)`에 전달합니다.
+
 **외부 게스트 프로세스에 DAP 연결**
 
 ```json
@@ -446,7 +463,7 @@ VM 세션 안에서 `veh_processes`로 찾고, `veh_attach(target_scope="guest",
 | `veh_toolbox` | `operation, tool?, arguments?, profile?, query?, schema_handle?` | 현재 프로필에 eager 노출되지 않은 도구를 검색·설명·호출하는 lazy gateway. `describe`가 반환한 `schema_handle`을 재사용하면 변경 없음만 짧게 확인한다. |
 | `veh_virtual_machine` | `operation, cpu?, max_instructions?, duration_ms?, cpl_mask?, cr3_roots?, rip_begin?, rip_end?` | 명시적 VM 전체 제어·정지 상태 vCPU 트레이스. 수동 호출 전용 |
 | `veh_processes` | `backend?` | 게스트/VM 백엔드에서 OS 프로세스 목록(PID, 주소 폭, 짧은 이미지명)을 한 스냅샷으로 조회. `backend`는 세션이 없을 때만 VM 범위 백엔드에 일회성 연결. 기본 프로필에선 `veh_toolbox`로 호출 |
-| `veh_attach` | `pid?, backend?/agent?, agent_args?, target_scope?` | VEH 주입 또는 외부 백엔드 연결. VM PID는 `target_scope="guest"`와 백엔드 검증 필요. VM 자체 연결은 pid를 생략합니다. |
+| `veh_attach` | `pid?, processName?, attachTimeoutMs?, attachPollIntervalMs?, backend?/agent?, agent_args?, target_scope?` | 로컬 VEH는 PID로 연결하거나 새 프로세스 시작을 기다립니다. 게스트는 PID와 백엔드 검증이 필요하며, VM 자체 연결은 PID를 생략합니다. |
 | `veh_launch` | `program, args?, stopOnEntry?, cwd?, env?, injectionMethod?, restoreImports?, backend?/agent?, target_scope?` | 호스트 프로세스 생성·연결 및 등록된 로컬 guest_launch 백엔드의 게스트 진입점 생성·검증. DAP/원격 게스트는 attach 전용 |
 | `veh_detach` | `abandon?, expected_session_generation?, expected_pid?` | 일반 분리는 정리 실패 시 세션 유지. 실패 후 세션 번호·PID를 확인한 명시적 폐기는 로컬 외부 attach의 프론트 연결만 정리하며 백엔드 제어 명령을 보내지 않음. 백엔드 정리·대상 실행 상태는 미확인. [복구 계약](docs/DEVELOPMENT_TOOLS.md) 참고 |
 | `veh_terminate` | `exitCode?` | 타겟을 **내부에서** 강제 종료 (주입된 DLL이 자기 프로세스에 `TerminateProcess` 호출). 외부 `taskkill`/`OpenProcess`를 막는 자기보호 타겟(deny-DACL/상위 무결성)도 확실히 종료 -- 프로세스 자기 핸들은 항상 종료 권한 보유. 종료 후 자동 detach. `WM_CLOSE->detach->taskkill` 수순 대체 |

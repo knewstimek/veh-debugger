@@ -25,6 +25,11 @@ void PrintUsage() {
 		"  veh-debug-adapter                              # stdio mode (VSCode)\n"
 		"  veh-debug-adapter --tcp --port=4711            # TCP local only\n"
 		"  veh-debug-adapter --tcp --port=4711 --remote   # TCP remote (VM/network)\n"
+		"\n"
+		"Local DAP attach:\n"
+		"  Use processId for a running process, or processName for the next start.\n"
+		"  attachTimeoutMs defaults to 10000; attachPollIntervalMs defaults to 50.\n"
+		"  Existing instances are skipped. For multiple new matches, use processId.\n"
 	);
 }
 
