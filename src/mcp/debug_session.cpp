@@ -1381,6 +1381,18 @@ std::vector<StackFrame> DebugSession::GetStackTrace(uint32_t threadId, uint32_t 
 	return result;
 }
 
+std::optional<GetVectorStateResponse> DebugSession::GetVectorState(uint32_t threadId) {
+	if (!backendInfo_.reported || !backendInfo_.Supports(IpcCommand::GetVectorState)) return std::nullopt;
+	GetVectorStateRequest req{threadId};
+	std::vector<uint8_t> respData;
+	if (!ipcTransport_->SendAndReceive(IpcCommand::GetVectorState, &req, sizeof(req), respData) ||
+		respData.size() != sizeof(GetVectorStateResponse)) return std::nullopt;
+	GetVectorStateResponse resp{};
+	memcpy(&resp, respData.data(), sizeof(resp));
+	if (resp.status != IpcStatus::Ok || resp.xmmCount > 16) return std::nullopt;
+	return resp;
+}
+
 std::optional<RegisterSet> DebugSession::GetRegisterView(uint32_t threadId, uint64_t& validMask) {
 	GetRegistersRequest req{};
 	req.threadId = threadId;

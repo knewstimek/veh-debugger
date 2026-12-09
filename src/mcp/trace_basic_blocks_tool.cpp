@@ -573,6 +573,11 @@ if (args.value("execution_context", "process") != "process" || args.value("opera
 		return {{"error", "compress_paths requires collect_code=true and cannot combine with ordered memory/register events or target_window"}};
 	const uint32_t collectionFlags = (collectSnapshots ? 0 : kTraceSuppressSnapshots) |
 		(compressPaths ? kTraceCompressPaths : 0);
+	// The SSE state the first step starts from: the stopped thread's, read before the trace
+	// moves it. A trace that starts recording later (a condition or window) has no such state.
+	const bool recordsFromStop = !startCondition.clauseCount && !collectCondition.clauseCount &&
+		!occurrenceWindow.enabled && !targetWindow.enabled;
+	const auto entryVector = recordsFromStop ? session.GetVectorState(threadId) : std::nullopt;
 	auto result = session.TraceBasicBlocks(threadId, start, end,
 		static_cast<uint32_t>(maxBlocks), static_cast<uint32_t>(maxEdges),
 		maxSteps, static_cast<uint32_t>(timeoutMs),
@@ -1220,6 +1225,17 @@ if (args.value("execution_context", "process") != "process" || args.value("opera
 		{"final_dependencies", std::move(finalDependencies)},
 		{"exceptions", std::move(exceptions)},
 		{"register_order", std::move(registerOrder)}, {"snapshots", std::move(snapshots)}};
+	if (entryVector && (entryVector->validMask & kVectorValidMxcsr) && (entryVector->validMask & kVectorValidXmm)) {
+		json xmm = json::array();
+		for (uint32_t i = 0; i < entryVector->xmmCount; ++i) {
+			std::ostringstream value;  // the register as one little-endian number, high byte first
+			value << "0x";
+			for (int b = 15; b >= 0; --b)
+				value << std::hex << std::setfill('0') << std::setw(2) << static_cast<unsigned>(entryVector->xmm[i][b]);
+			xmm.push_back(value.str());
+		}
+		fullResult["entry_vector_state"] = {{"mxcsr", hex(entryVector->mxcsr)}, {"xmm", std::move(xmm)}};
+	}
 	if (result.appliedMaxDecodedInstructions) fullResult["decode_incomplete"] = result.decodeIncomplete;
 	if (result.appliedMaxDecodedInstructions) fullResult["resource_limits"] = {
 		{"decode_mode", "lazy"}, {"max_steps", std::to_string(result.appliedMaxSteps)},

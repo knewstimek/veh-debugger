@@ -184,6 +184,7 @@ def check_path_policies(client, thread_id, ip_name, address, output_path):
             "before_steps": 3, "after_steps": 4})), timeout=15)
     assert target["ordering"]["expanded_events_captured"] == len(target["events"]), target
     assert target["snapshots"] == [], target
+    assert "entry_vector_state" not in target, target  # recording starts at the window, not at the stop
     assert target["events"] and target["events"][-1]["sequence"] >= target["target_window"]["trigger_sequence"], target
 
     # Alternating bytes at the same block address must not be merged into a run.
@@ -439,6 +440,10 @@ def main():
         assert all("code_version" in event for event in trace["events"]
                    if event["type"] == "block_entry" or event.get("kind") != "range_exit"), trace
         assert trace["snapshots"], trace
+        vector = trace["entry_vector_state"]
+        assert int(vector["mxcsr"], 16) >> 16 == 0, vector
+        assert len(vector["xmm"]) == (16 if "rsp" in regs else 8), vector
+        assert all(value.startswith("0x") and len(value) == 34 for value in vector["xmm"]), vector
         assert sum(block["hits"] for block in trace["blocks"]) > 0, trace
         assert trace["hot_blocks"] and trace["hot_edges"], trace
         assert trace["loop_folds"], trace

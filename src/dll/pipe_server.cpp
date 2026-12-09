@@ -1012,6 +1012,7 @@ void PipeServer::HandleCommand(uint32_t command, const uint8_t* payload, uint32_
 	case IpcCommand::GetThreads:
 	case IpcCommand::GetStackTrace:
 	case IpcCommand::GetRegisters:
+	case IpcCommand::GetVectorState:
 	case IpcCommand::GetModules:
     case IpcCommand::GetModulesEx:
     case IpcCommand::GetModuleIdentity:
@@ -1578,6 +1579,38 @@ void PipeServer::HandleThreadCommand(uint32_t command, const uint8_t* payload, u
 			strncpy_s(infos[i].sourceFile, frames[i].sourceFile.c_str(), sizeof(infos[i].sourceFile) - 1);
 		}
 		SendResponse(command, buf.data(), static_cast<uint32_t>(buf.size()));
+		break;
+	}
+	case IpcCommand::GetVectorState: {
+		GetVectorStateResponse resp{};
+		resp.status = IpcStatus::InvalidArgs;
+		CONTEXT ctx;
+		if (payloadSize == sizeof(GetVectorStateRequest)) {
+			const auto threadId = reinterpret_cast<const GetVectorStateRequest*>(payload)->threadId;
+			resp.status = IpcStatus::Error;
+			if (VehHandler::Instance().GetStoppedContext(threadId, ctx)
+				|| ThreadManager::Instance().GetContext(threadId, ctx)) {
+				resp.status = IpcStatus::Ok;
+#ifdef _WIN64
+				if ((ctx.ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT) {
+					resp.validMask = kVectorValidMxcsr | kVectorValidXmm;
+					resp.mxcsr = ctx.MxCsr;
+					resp.xmmCount = 16;
+					memcpy(resp.xmm, ctx.FltSave.XmmRegisters, sizeof(resp.xmm));
+				}
+#else
+				// The FXSAVE image: MXCSR at 24, XMM0..7 from 160.
+				if ((ctx.ContextFlags & CONTEXT_EXTENDED_REGISTERS) == CONTEXT_EXTENDED_REGISTERS) {
+					const auto* image = reinterpret_cast<const XSAVE_FORMAT*>(ctx.ExtendedRegisters);
+					resp.validMask = kVectorValidMxcsr | kVectorValidXmm;
+					resp.mxcsr = image->MxCsr;
+					resp.xmmCount = 8;
+					memcpy(resp.xmm, image->XmmRegisters, 8 * 16);
+				}
+#endif
+			}
+		}
+		SendResponse(command, &resp, sizeof(resp));
 		break;
 	}
 	case IpcCommand::GetRegisters: {
@@ -3543,7 +3576,7 @@ void PipeServer::HandleLifecycleCommand(uint32_t command, const uint8_t* payload
 			IpcCommand::RemoveHwBreakpoint, IpcCommand::RemoveBreakpointByAddr, IpcCommand::SetModuleLoadStop,
 			IpcCommand::Continue, IpcCommand::StepOver, IpcCommand::StepInto, IpcCommand::StepOut,
 			IpcCommand::Pause, IpcCommand::TerminateThread, IpcCommand::SetInstructionPointer,
-			IpcCommand::GetThreads, IpcCommand::GetStackTrace, IpcCommand::GetRegisters, IpcCommand::GetModules,
+			IpcCommand::GetThreads, IpcCommand::GetStackTrace, IpcCommand::GetRegisters, IpcCommand::GetVectorState, IpcCommand::GetModules,
 			IpcCommand::SetRegister, IpcCommand::SetRegisters, IpcCommand::IsThreadStopped, IpcCommand::FreezeThread,
 			IpcCommand::ReadMemory, IpcCommand::WriteMemory, IpcCommand::PatchCode,
 			IpcCommand::FindSymbols, IpcCommand::GetModulesEx, IpcCommand::FindSymbolsInModule,

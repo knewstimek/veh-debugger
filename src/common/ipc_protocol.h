@@ -71,6 +71,7 @@ enum class IpcCommand : uint32_t {
 	IsThreadStopped        = 0x0026,
 	FreezeThread           = 0x0027,  // user freeze/thaw that survives continue
 	GetProcesses           = 0x0028,  // VM-scoped guest OS process snapshot
+	GetVectorState         = 0x0029,  // MXCSR and XMM of a thread; GetCapabilities lists it
 
 	// Memory
 	ReadMemory             = 0x0030,
@@ -444,6 +445,21 @@ struct GetRegistersResponseV1 {
 	uint64_t validMask;
 };
 static_assert(sizeof(GetRegistersResponseV1) == sizeof(GetRegistersResponse) + 8);
+
+// GetVectorState: what the thread's CONTEXT holds of the SSE state. validMask says
+// which fields were read (a context without them leaves them zero); x86 has XMM0..7.
+constexpr uint32_t kVectorValidMxcsr = 1u << 0;
+constexpr uint32_t kVectorValidXmm = 1u << 1;
+struct GetVectorStateRequest {
+	uint32_t threadId;
+};
+struct GetVectorStateResponse {
+	IpcStatus status;
+	uint32_t validMask;
+	uint32_t mxcsr;
+	uint32_t xmmCount;
+	uint8_t  xmm[16][16];
+};
 
 struct SetRegisterRequest {
 	uint32_t threadId;

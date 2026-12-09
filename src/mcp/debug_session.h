@@ -282,6 +282,8 @@ public:
 	std::optional<RegisterSet> GetRegisters(uint32_t threadId); // complete contexts only
 	// May be partial (kCapRegisterValidityV1); validMask marks readable fields.
 	std::optional<RegisterSet> GetRegisterView(uint32_t threadId, uint64_t& validMask);
+	// MXCSR and XMM; none when the backend lacks GetVectorState or the thread cannot be read.
+	std::optional<GetVectorStateResponse> GetVectorState(uint32_t threadId);
 	bool SetRegister(uint32_t threadId, uint32_t regIndex, uint64_t value, std::string& error);
 	bool SetRegisters(uint32_t threadId, const RegisterSet& regs);
 	bool IsThreadStopped(uint32_t threadId);

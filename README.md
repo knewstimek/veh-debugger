@@ -106,7 +106,7 @@ wire12 process 백엔드는 실행이 도달한 블록을 lazy decode한다. `ma
 
 명령마다 MCP로 보내지 않고 타겟 DLL 안에서 TF single-step과 bounded 집계를 수행한다. unique block/edge, register delta, hot path, indirect target profile을 반환하며, `collect_memory_writes=true`이면 명령 실행 전후의 메모리 write 값을 최대 `max_memory_writes`개 unique transition으로 압축한다. 실행 가능 페이지에 대한 write와 이후 변경 범위 실행도 연결해서 표시한다. REP 계열, 16바이트 초과 operand, FS/GS segment write처럼 정확히 모델링하지 못한 경우는 `unsupported_memory_writes`에 집계하며 누락을 숨기지 않는다. 최초 진입과 새로운 edge에서만 레지스터 및 제한된 스택 snapshot을 저장하고, 처리된 예외 continuation도 edge로 기록한다. 현재는 VEH로 정지된 단일 스레드가 대상이며 범위를 벗어나면 정지한다. `veh_batch` step과 breakpoint `action`에서도 같은 결과 형식을 사용한다.
 
-경로만 필요하면 `collect_snapshots=false`로 최초 block/edge 및 예외의 레지스터·스택 수집과 snapshot 버퍼 할당을 생략할 수 있다. `stack_bytes=0`은 스택 읽기만 끄고 레지스터 snapshot은 유지한다. 명령별 `collect_register_events`는 별도 옵션이다.
+경로만 필요하면 `collect_snapshots=false`로 최초 block/edge 및 예외의 레지스터·스택 수집과 snapshot 버퍼 할당을 생략할 수 있다. `stack_bytes=0`은 스택 읽기만 끄고 레지스터 snapshot은 유지한다. 명령별 `collect_register_events`는 별도 옵션이다. 정지 지점부터 기록하는 trace(start/collect 조건, `occurrence_window`, `target_window` 없음)는 첫 step 직전의 SSE 상태를 `entry_vector_state={mxcsr, xmm}`로 돌려준다. `xmm`은 x64 16개, x86 8개의 128비트 값이다. backend가 지원하지 않거나 context에 값이 없으면 필드를 생략한다.
 
 `compress_paths=true, collect_code=true`는 inline 및 `events_output="file"`에서 실제 관측한 연속 반복 경로를 무손실로 압축한다. 실행 순서·분기 선택·반복 횟수·sequence 간격을 보존하며, 수집 제외·유실·예외·관측 코드 버전 변경 경계를 넘어 합치지 않는다. 코드 수집 비용은 남고 TF single-step 예외 횟수는 줄지 않는다. ordered memory/register event 및 `target_window`와 함께 사용할 수 없으며, 일반 VEH에서는 활성 HW 중단점과의 충돌을 실행 전에 거부한다. 이 수집 정책은 백엔드의 명시적 지원이 필요하다. [사용법·백엔드 도입 규약](docs/DEVELOPMENT_TOOLS.md#basic-block-collection-policies-and-repeated-paths)을 참고한다.
 

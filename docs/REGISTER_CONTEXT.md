@@ -69,6 +69,19 @@ MCP `veh_registers` shows unreadable fields as `null` and adds `partial: true`.
 Disassembly width needs only RIP. Evaluation, checkpoints, stepping and every
 other consumer require a complete context. DAP does not select this flag yet.
 
+## Vector state
+
+`GetVectorState` (0x0029, listed in `GetCapabilities.commands`) takes
+`GetVectorStateRequest{threadId}` and answers `GetVectorStateResponse{status,
+validMask, mxcsr, xmmCount, xmm[16][16]}`. The fields come from the thread's
+stopped CONTEXT: x64 from `MxCsr` and `FltSave` when `CONTEXT_FLOATING_POINT` is
+present, x86 from the FXSAVE image in `ExtendedRegisters` (8 registers) when
+`CONTEXT_EXTENDED_REGISTERS` is present. `validMask` bit 0 is MXCSR and bit 1 the
+XMM registers; fields it does not set are zero. A stored CONTEXT copy holds no
+XState, so the YMM upper halves are not part of this reply. RegisterSet and the
+other layouts are unchanged. `veh_trace_basic_blocks` reads it before a trace that
+records from the stop and reports it as `entry_vector_state`.
+
 Use synthetic mixed-mode stops with nonzero high GPRs and addresses above 4 GiB
 to verify read/write round trips and resumed effects. Also verify a32-bit edit
 preserves hidden native state. Low addresses or matching CS alone are not proof.
