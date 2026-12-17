@@ -23,7 +23,7 @@ void PrintUsage() {
 		"  --profile=PROFILE    MCP exposure: lite, interactive, capture, analysis, vmguest, full (default: lite)\n"
 		"  --help               Show this help\n"
 		"\n"
-		"Agents: claude-code, claude-desktop, cursor, windsurf, codex, all\n"
+		"Agents: claude-code, claude-desktop, cursor, windsurf, codex, opencode, all\n"
 		"\n"
 		"Examples:\n"
 		"  veh-mcp-server --install              # Install to all detected agents\n"
@@ -90,6 +90,11 @@ int HandleInstall(const std::string& targetAgent) {
 
 		// "all"이거나 미지정일 때는 전체 설치
 		fprintf(stderr, "  %-18s ", agent.displayName.c_str());
+		if (!agent.configReadable) {
+			fprintf(stderr, "[skipped] Edit JSONC or invalid config manually: %s\n", agent.configPath.c_str());
+			if (targetAgent == agent.name) return 1;
+			continue;
+		}
 
 		if (agent.installed) {
 			fprintf(stderr, "[already installed]\n");
@@ -102,12 +107,13 @@ int HandleInstall(const std::string& targetAgent) {
 			anyInstalled = true;
 		} else {
 			fprintf(stderr, "[FAILED] -> %s\n", agent.configPath.c_str());
+			if (targetAgent == agent.name) return 1;
 		}
 	}
 
 	if (!anyInstalled && !targetAgent.empty() && targetAgent != "all") {
 		fprintf(stderr, "  Unknown agent: %s\n", targetAgent.c_str());
-		fprintf(stderr, "  Available: claude-code, claude-desktop, cursor, windsurf, codex, all\n");
+		fprintf(stderr, "  Available: claude-code, claude-desktop, cursor, windsurf, codex, opencode, all\n");
 		return 1;
 	}
 
@@ -126,6 +132,11 @@ int HandleUninstall(const std::string& targetAgent) {
 		}
 
 		fprintf(stderr, "  %-18s ", agent.displayName.c_str());
+		if (!agent.configReadable) {
+			fprintf(stderr, "[skipped] Edit JSONC or invalid config manually: %s\n", agent.configPath.c_str());
+			if (targetAgent == agent.name) return 1;
+			continue;
+		}
 
 		if (!agent.installed) {
 			fprintf(stderr, "[not installed]\n");
@@ -136,6 +147,7 @@ int HandleUninstall(const std::string& targetAgent) {
 			fprintf(stderr, "[uninstalled]\n");
 		} else {
 			fprintf(stderr, "[FAILED]\n");
+			if (targetAgent == agent.name) return 1;
 		}
 	}
 

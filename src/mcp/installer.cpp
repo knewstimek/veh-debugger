@@ -316,6 +316,36 @@ static void RemoveClaudePermission() {
 	WriteJsonFile(settingsPath, config);
 }
 
+// OpenCode uses mcp.<name>.command as an argv array. Never rewrite JSONC
+// with the JSON serializer, which would discard comments.
+static bool ReadOpenCode(const std::string& path, json& config) {
+	const fs::path file(Utf8ToWide(path));
+	if (!fs::exists(file)) {
+		config = json::object();
+		return true;
+	}
+	std::ifstream input(file);
+	if (!input) return false;
+	config = json::parse(input, nullptr, false);
+	return config.is_object() && (!config.contains("mcp") || config["mcp"].is_object());
+}
+
+static bool UpdateOpenCode(const std::string& path, const std::string& command) {
+	json config;
+	if (!ReadOpenCode(path, config)) {
+		fprintf(stderr, "OpenCode: edit JSONC or invalid config manually. ");
+		return false;
+	}
+	if (command.empty()) {
+		if (!config.contains("mcp") || !config["mcp"].erase(SERVER_NAME)) return true;
+	} else {
+		config["mcp"][SERVER_NAME] = {
+			{"type", "local"}, {"command", json::array({command})}, {"enabled", true}
+		};
+	}
+	return WriteJsonFile(path, config);
+}
+
 // --- JSON 설정 ---
 
 static bool IsInstalledJson(const std::string& path) {
@@ -487,6 +517,24 @@ std::vector<AgentConfig> DetectAgents() {
 		agents.push_back(a);
 	}
 
+	{
+		AgentConfig a;
+		a.name = "opencode";
+		a.displayName = "OpenCode";
+		const wchar_t* xdg = _wgetenv(L"XDG_CONFIG_HOME");
+		const auto root = xdg && fs::path(xdg).is_absolute()
+			? fs::path(xdg) : fs::path(Utf8ToWide(home)) / L".config";
+		auto file = root / L"opencode" / L"opencode.json";
+		if (!fs::exists(file) && fs::exists(file.wstring() + L"c")) file += L"c";
+		a.configPath = WideToUtf8(file.wstring());
+		a.exists = fs::exists(file);
+		json config;
+		a.configReadable = !a.exists || ReadOpenCode(a.configPath, config);
+		a.installed = a.exists && a.configReadable &&
+			config.contains("mcp") && config["mcp"].contains(SERVER_NAME);
+		agents.push_back(a);
+	}
+
 	return agents;
 }
 
@@ -524,6 +572,7 @@ bool InstallToAgent(const AgentConfig& agent, const std::string& serverPath) {
 		return InstallToml(agent.configPath, serverPath);
 	}
 
+	if (agent.name == "opencode") return UpdateOpenCode(agent.configPath, normalizedPath);
 	return InstallJson(agent.configPath, serverPath);
 }
 
@@ -543,6 +592,7 @@ bool UninstallFromAgent(const AgentConfig& agent) {
 		return UninstallToml(agent.configPath);
 	}
 
+	if (agent.name == "opencode") return UpdateOpenCode(agent.configPath, {});
 	return UninstallJson(agent.configPath);
 }
 

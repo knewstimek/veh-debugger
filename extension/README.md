@@ -216,7 +216,22 @@ verified server-side JSON artifact per input.
 # Auto-install to all supported agents
 veh-mcp-server.exe --install
 
-# Supported: claude-code, claude-desktop, cursor, windsurf, codex
+# Supported: claude-code, claude-desktop, cursor, windsurf, codex, opencode
+veh-mcp-server.exe --install opencode
+```
+
+[OpenCode](https://opencode.ai/docs/mcp-servers/) uses `~/.config/opencode/opencode.json`. For JSONC with comments or trailing commas, merge this entry manually and adjust the path.
+
+```json
+{
+  "mcp": {
+    "veh-debugger": {
+      "type": "local",
+      "command": ["C:/path/to/veh-mcp-server.exe"],
+      "enabled": true
+    }
+  }
+}
 ```
 
 > **Tip**: Numeric arguments (`threadId`, `pid`, `address`, `size`, etc.) accept both numbers and strings, including hex format (e.g. `"0x401000"` or `4198400`). Boolean arguments accept `true`/`false` or `"true"`/`"false"`.

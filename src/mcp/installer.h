@@ -5,10 +5,11 @@
 namespace veh {
 
 struct AgentConfig {
-	std::string name;           // "claude-code", "cursor", "windsurf", "codex", "claude-desktop"
+	std::string name;           // "claude-code", "cursor", "windsurf", "opencode", "codex", "claude-desktop"
 	std::string displayName;    // 표시용
 	std::string configPath;     // 설정 파일 절대 경로
 	bool exists;                // 설정 파일 존재 여부
+	bool configReadable = true;
 	bool installed;             // 이미 등록 여부
 };
 

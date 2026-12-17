@@ -25,7 +25,7 @@ Being in-process has a second effect. A Windows Debug API debugger attaches only
 The same debugging engine is exposed through its supported client interfaces.
 
 - **DAP**: directly in the VSCode debug panel. Source BPs, stepping, disassembly, register editing.
-- **MCP**: Claude, Cursor, Codex, and other agents call the exposed debugging tools directly. No GUI in the loop -- the agent composes and automates debugging operations as functions, *programming* the debugger rather than *driving* it.
+- **MCP**: Claude, Cursor, OpenCode, Codex, and other agents call the exposed debugging tools directly. No GUI in the loop -- the agent composes and automates debugging operations as functions, *programming* the debugger rather than *driving* it.
 
 ## Scenarios
 
@@ -154,7 +154,7 @@ Page-exception data watches use existing `veh_set_data_breakpoint(address="0x...
 
 - **VEH-based**: Uses VEH instead of Windows Debug API - bypasses PEB/NtQuery-based anti-debug checks (Themida, VMProtect, etc.)
 - **Full DAP support**: Works with VSCode, MCP debug tools, and any DAP-compatible client
-- **MCP tool server**: Exposes debugger operations directly to AI agents (Claude, Cursor, Codex, etc.)
+- **MCP tool server**: Exposes debugger operations directly to AI agents (Claude, Cursor, OpenCode, Codex, etc.)
 - **TCP mode**: Remote debugging via `--tcp --port=PORT`
 - **Remote access**: `--remote` / `--bind=0.0.0.0` for VM/network debugging
 - **32/64-bit**: Debug both x86 and x64 processes (separate 32-bit DLL build; WoW64 injection for 32-bit targets)
@@ -307,13 +307,14 @@ veh-mcp-server.exe --install
 
 # Install to specific agent
 veh-mcp-server.exe --install claude-code
+veh-mcp-server.exe --install opencode
 veh-mcp-server.exe --install cursor
 
 # Uninstall
 veh-mcp-server.exe --uninstall
 ```
 
-Supported agents: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`
+Supported agents: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`, `opencode`
 
 | Agent | Config File | Format |
 |-------|------------|--------|
@@ -322,6 +323,7 @@ Supported agents: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`
 | Cursor | `~/.cursor/mcp.json` | JSON (`mcpServers`) |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | JSON (`mcpServers`) |
 | Codex CLI | `~/.codex/config.toml` | TOML (`mcp_servers`) |
+| OpenCode | `~/.config/opencode/opencode.json` | JSON (`mcp`) |
 
 **Manual install** (edit the config file directly)
 
@@ -343,6 +345,22 @@ Codex CLI (TOML):
 command = "C:/path/to/veh-mcp-server.exe"
 args = ["--log=veh-mcp.log"]
 enabled = true
+```
+
+[OpenCode](https://opencode.ai/docs/mcp-servers/) (global config)
+
+`--install opencode` and `--uninstall opencode` edit strict JSON. An absolute `XDG_CONFIG_HOME` replaces `~/.config`. For `opencode.jsonc` with comments or trailing commas, edit manually. Merge `veh-debugger` into the existing `mcp` object and adjust the executable path.
+
+```json
+{
+  "mcp": {
+    "veh-debugger": {
+      "type": "local",
+      "command": ["C:/path/to/veh-mcp-server.exe"],
+      "enabled": true
+    }
+  }
+}
 ```
 
 Restart the agent/IDE after configuring to activate.

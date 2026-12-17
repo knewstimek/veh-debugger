@@ -4,6 +4,8 @@
 
 ### Added
 
+- Added OpenCode support to `veh-mcp-server --install opencode` and `--uninstall opencode`, with manual JSONC setup instructions.
+
 - `veh_trace_basic_blocks` returns `entry_vector_state` (MXCSR and XMM0-15, XMM0-7 on x86) for a trace that records from the stop, so a replay can start from the SSE state the thread had. Backends advertise the new `GetVectorState` IPC command (0x0029) through `GetCapabilities`; older backends simply omit the field.
 
 ## 1.3.1 - 2026-12-05

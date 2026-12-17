@@ -25,7 +25,7 @@ in-process라는 점에서 하나 더. Windows Debug API 디버거는 프로세�
 같은 디버깅 엔진을 지원되는 클라이언트 인터페이스로 노출한다.
 
 - **DAP**: VSCode 디버그 패널에서 직접. 소스 BP, 스텝, 디스어셈블리, 레지스터 편집.
-- **MCP**: Claude, Cursor, Codex 등이 공개된 디버깅 도구를 직접 호출. GUI를 거치지 않고 디버깅 연산을 함수처럼 조합·자동화한다 — 에이전트가 디버거를 '조종'하는 게 아니라 primitive로 '프로그래밍'한다.
+- **MCP**: Claude, Cursor, OpenCode, Codex 등이 공개된 디버깅 도구를 직접 호출. GUI를 거치지 않고 디버깅 연산을 함수처럼 조합·자동화한다 — 에이전트가 디버거를 '조종'하는 게 아니라 primitive로 '프로그래밍'한다.
 
 ## 실전 시나리오
 
@@ -347,13 +347,14 @@ veh-mcp-server.exe --install
 
 # 특정 에이전트만 설치
 veh-mcp-server.exe --install claude-code
+veh-mcp-server.exe --install opencode
 veh-mcp-server.exe --install cursor
 
 # 제거
 veh-mcp-server.exe --uninstall
 ```
 
-지원 에이전트: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`
+지원 에이전트: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`, `opencode`
 
 자기 자신의 절대경로를 자동 감지하여 각 에이전트의 설정 파일에 등록합니다.
 
@@ -364,6 +365,7 @@ veh-mcp-server.exe --uninstall
 | Cursor | `~/.cursor/mcp.json` | JSON (`mcpServers`) |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | JSON (`mcpServers`) |
 | Codex CLI | `~/.codex/config.toml` | TOML (`mcp_servers`) |
+| OpenCode | `~/.config/opencode/opencode.json` | JSON (`mcp`) |
 
 **수동 설치** (설정 파일 직접 편집)
 
@@ -385,6 +387,22 @@ Codex CLI (TOML 형식):
 command = "C:/path/to/veh-mcp-server.exe"
 args = ["--log=veh-mcp.log"]
 enabled = true
+```
+
+[OpenCode](https://opencode.ai/docs/mcp-servers/) (전역 설정)
+
+`--install opencode`와 `--uninstall opencode`는 일반 JSON을 편집합니다. `XDG_CONFIG_HOME`이 절대 경로이면 `~/.config` 대신 사용합니다. 주석이나 후행 쉼표가 있는 `opencode.jsonc`는 직접 편집하세요. 기존 `mcp`에 `veh-debugger` 항목만 추가하고 실행 파일 경로를 바꾸세요.
+
+```json
+{
+  "mcp": {
+    "veh-debugger": {
+      "type": "local",
+      "command": ["C:/path/to/veh-mcp-server.exe"],
+      "enabled": true
+    }
+  }
+}
 ```
 
 설정 후 에이전트/IDE를 재시작하면 활성화됩니다.
