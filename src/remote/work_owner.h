@@ -17,7 +17,7 @@ struct BackendProfile {
     std::vector<std::wstring> args;
     std::string scope;
     bool allowLaunch = false;
-    std::wstring stderrFile; // optional local log for agent stderr (appended)
+    std::wstring stderrFile; // optional local log for agent stderr and the work's own events (appended)
     uint32_t detachTimeoutMs = 3000; // wait for the agent's Detach/Shutdown acknowledgement
 };
 class WorkOwner : public std::enable_shared_from_this<WorkOwner> {
@@ -26,7 +26,7 @@ public:
     ~WorkOwner();
     bool Reserve(const std::shared_ptr<Channel>&);
     bool Activate(const std::shared_ptr<Channel>&);
-    void Unbind(const std::shared_ptr<Channel>&);
+    void Unbind(const std::shared_ptr<Channel>&, const std::string& reason);
     bool Submit(const std::shared_ptr<Channel>&, uint32_t command, std::vector<uint8_t> payload);
     Json Describe() const;
     bool Matches(const std::string& backend, const std::string& scope, uint32_t pid) const;
@@ -55,6 +55,8 @@ private:
     void Worker();
     std::vector<uint8_t> Execute(const Request&, bool& response);
     bool FinalRequestPending() const; // mutex_ held: Detach/Shutdown queued or running, reply owed
+    void Ending(const std::string& reason) { if (endReason_.empty()) endReason_ = reason; } // mutex_ held
+    void Log(const std::string& text) const; // fixed text and codes only, never request data
     bool ResumeLaunchThread(uint32_t requestedThread);
     mutable std::mutex mutex_;
     std::mutex sendMutex_, launchMutex_;
@@ -70,7 +72,8 @@ private:
     bool outcomeUnknown_ = false, releaseTarget_ = false, ending_ = false, published_ = false;
     ULONGLONG disconnectedAt_ = 0, commandEndedAt_ = 0;
     std::function<void()> notify_;
-    std::string id_, backendName_, scope_, requestId_;
+    std::string id_, backendName_, scope_, requestId_, endReason_;
+    std::wstring log_;
     const char* startupStage_ = "validation";
     DWORD startupError_ = 0;
     StartupDiagnosticChannel startupDiagnostics_;

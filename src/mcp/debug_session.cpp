@@ -1259,7 +1259,9 @@ std::string DebugSession::DescribeIpcFailure(const PipeExchangeDiagnostics* diag
 		return "Target process exited (exit code unavailable)";
 	}
 	if (!ipcTransport_->IsConnected())
-		return ipcTransport_->IsRemote() ? "Remote backend connection closed; target state is unknown"
+		return ipcTransport_->IsRemote() ? "Remote backend connection closed (" + ipcTransport_->CloseReason() +
+				"); target state is unknown. Attach again with the same arguments within 60 seconds, without a detach: "
+				"an unchanged backend.remote.work_id means the work and its captures continue"
 			: "Backend IPC connection closed; target state is unknown";
 	if (diagnostics) {
 		switch (diagnostics->failure) {

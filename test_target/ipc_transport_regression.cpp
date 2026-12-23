@@ -78,6 +78,56 @@ private:
     bool closed = false;
 };
 
+// Reads a real pipe with a timeout that ends about when each frame arrives.
+class TimedReader : public veh::PipeClient {
+public:
+    explicit TimedReader(HANDLE pipe) { pipe_ = pipe; }
+    bool read(void* data, DWORD size, DWORD timeout) { return AsyncReadExact(data, size, timeout); }
+};
+
+void timeoutKeepsArrivedBytes() {
+    const std::wstring name = L"\\\\.\\pipe\\veh-timeout-race-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_OUTBOUND, PIPE_TYPE_BYTE | PIPE_WAIT,
+        1, 65536, 65536, 0, nullptr);
+    check(server != INVALID_HANDLE_VALUE, "Race pipe not created");
+    const HANDLE client = CreateFileW(name.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    check(client != INVALID_HANDLE_VALUE, "Race pipe not opened");
+    static constexpr uint64_t frames = 3000;
+    std::thread writer([server] {
+        LARGE_INTEGER frequency{}, now{};
+        QueryPerformanceFrequency(&frequency);
+        for (uint64_t frame = 0; frame < frames; ++frame) {
+            QueryPerformanceCounter(&now);
+            // 0.5 to 2.5 ms apart, so arrivals sweep across the end of the 1 ms waits.
+            const auto due = now.QuadPart + frequency.QuadPart * static_cast<LONGLONG>(500 + frame * 7 % 2000) / 1000000;
+            do { YieldProcessor(); QueryPerformanceCounter(&now); } while (now.QuadPart < due);
+            DWORD written = 0;
+            if (!WriteFile(server, &frame, sizeof(frame), &written, nullptr)) break;
+        }
+        CloseHandle(server);
+    });
+    uint64_t expected = 0, timeouts = 0;
+    DWORD ended = ERROR_SUCCESS;
+    bool ordered = true;
+    {
+        TimedReader reader(client); // closes the handle
+        for (;;) {
+            uint64_t frame = 0;
+            if (!reader.read(&frame, sizeof(frame), 1)) {
+                ended = GetLastError();
+                if (ended != WAIT_TIMEOUT) break;
+                ++timeouts; continue;
+            }
+            ordered = ordered && frame == expected; ++expected;
+        }
+    }
+    writer.join();
+    std::printf("timeout race: %llu of %llu frames, %llu timeouts, ended with %lu\n", expected, frames, timeouts, ended);
+    check(timeouts > 0, "No read timed out; the race was not exercised");
+    check(ordered && expected == frames, "A timed-out read lost bytes that had arrived");
+    check(ended == ERROR_BROKEN_PIPE, "The closed pipe was not reported");
+}
+
 auto request(RoutedPeer& pipe, veh::IpcCommand command, int timeout = 2000) {
     return std::async(std::launch::async, [&pipe, command, timeout] {
         std::vector<uint8_t> bytes;
@@ -177,6 +227,7 @@ int main() {
             check(pipe.SendCommand(veh::IpcCommand::Shutdown), "Poisoned stream could not shut down");
         }
         routedReplies();
+        timeoutKeepsArrivedBytes();
         std::puts("PASS pipe write-completion race poisons both request paths and preserves cleanup");
         return 0;
     } catch (const std::exception& error) {

@@ -20,10 +20,14 @@ public:
     bool Write(const void* data, size_t size, int timeoutMs);
     void Cancel();
     void Close();
+    // Why the connection ended: the first Winsock/Win32/SSPI code, 0 while none failed.
+    uint32_t Fault() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+std::string DescribeFault(uint32_t fault); // fixed text and a code, safe for logs and replies
 
 constexpr uint32_t kMagic = 0x52484556; // VEHR, little endian
 constexpr uint32_t kVersion = 1;

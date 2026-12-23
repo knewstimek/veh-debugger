@@ -132,6 +132,7 @@ bool TcpIpcTransport::Connect(uint32_t, int timeoutMs) {
     if (!stopEvent_) { channel_.Close(); return false; }
     { std::lock_guard<std::mutex> lock(readyMutex_); readyReceived_ = false; }
     lastRecvTime_ = GetTickCount64();
+    closeError_ = 0;
     connected_ = true;
     openOutcome_ = RemoteOpenOutcome::Opened;
     error_.clear();
@@ -176,6 +177,10 @@ bool TcpIpcTransport::WaitForWorkClose(int timeoutMs, IpcCommand finalCommand, I
             left -= count;
         }
     }
+}
+std::string TcpIpcTransport::CloseReason() const {
+    const auto fault = channel_.Fault();
+    return fault ? remote::DescribeFault(fault) : PipeClient::CloseReason();
 }
 void TcpIpcTransport::Disconnect() {
     channel_.Cancel();

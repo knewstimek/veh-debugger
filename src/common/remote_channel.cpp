@@ -78,7 +78,7 @@ bool WaitSocket(SOCKET socket, bool writing, ULONGLONG deadline, HANDLE stop = n
         timeval wait{0, static_cast<long>(remaining * 1000)};
         const int result = select(0, writing ? nullptr : &set, writing ? &set : nullptr, nullptr, &wait);
         if (result > 0) return true;
-        if (result < 0) { SetLastError(ERROR_BROKEN_PIPE); return false; }
+        if (result < 0) return false; // the Winsock code stays the last error
     }
 }
 bool RawWrite(SOCKET socket, const uint8_t* data, size_t size, ULONGLONG deadline) {
@@ -87,16 +87,20 @@ bool RawWrite(SOCKET socket, const uint8_t* data, size_t size, ULONGLONG deadlin
         int written = send(socket, reinterpret_cast<const char*>(data),
             static_cast<int>(std::min<size_t>(size, INT_MAX)), 0);
         if (written < 0 && WSAGetLastError() == WSAEWOULDBLOCK) continue;
-        if (written <= 0) { SetLastError(ERROR_BROKEN_PIPE); return false; }
+        if (written <= 0) return false;
         data += written; size -= written;
     }
     return true;
 }
 bool RawRead(SOCKET socket, std::vector<uint8_t>& data, ULONGLONG deadline, HANDLE stop = nullptr) {
-    if (!WaitSocket(socket, false, deadline, stop)) return false;
     uint8_t buffer[16384];
-    int read = recv(socket, reinterpret_cast<char*>(buffer), sizeof(buffer), 0);
-    if (read <= 0) { SetLastError(ERROR_BROKEN_PIPE); return false; }
+    int read = 0;
+    do {
+        if (!WaitSocket(socket, false, deadline, stop)) return false;
+        read = recv(socket, reinterpret_cast<char*>(buffer), sizeof(buffer), 0);
+    } while (read < 0 && WSAGetLastError() == WSAEWOULDBLOCK);
+    if (!read) SetLastError(ERROR_GRACEFUL_DISCONNECT);
+    if (read <= 0) return false;
     if (data.size() + static_cast<size_t>(read) > 128 * 1024) { SetLastError(ERROR_INVALID_DATA); return false; }
     data.insert(data.end(), buffer, buffer + read);
     return true;
@@ -210,6 +214,15 @@ struct Channel::Impl {
     std::vector<uint8_t> encrypted, plain;
     size_t plainOffset = 0;
     std::timed_mutex readMutex, writeMutex;
+    std::atomic<DWORD> fault{0}; // the first cause; the cancellation it leads to must not replace it
+    void Fail(DWORD error) { DWORD none = 0; fault.compare_exchange_strong(none, error); }
+    // Callers only tell a lost connection from a timeout or a stop.
+    void ReadFailed() {
+        const DWORD error = GetLastError();
+        if (error == WAIT_TIMEOUT || error == ERROR_OPERATION_ABORTED) return;
+        Fail(error);
+        if (error != ERROR_INVALID_DATA) SetLastError(ERROR_BROKEN_PIPE);
+    }
     Impl() { SecInvalidateHandle(&credentials); SecInvalidateHandle(&context); }
     void ResetSecurity() {
         if (haveContext) DeleteSecurityContext(&context);
@@ -301,7 +314,22 @@ struct Channel::Impl {
 };
 Channel::Channel() : impl_(std::make_unique<Impl>()) {}
 Channel::~Channel() { Close(); }
-void Channel::Cancel() { if (impl_->socket != INVALID_SOCKET) shutdown(impl_->socket, SD_BOTH); }
+void Channel::Cancel() {
+    if (impl_->socket == INVALID_SOCKET) return;
+    impl_->Fail(ERROR_CONNECTION_ABORTED);
+    shutdown(impl_->socket, SD_BOTH);
+}
+uint32_t Channel::Fault() const { return impl_->fault; }
+std::string DescribeFault(uint32_t fault) {
+    switch (fault) {
+    case 0: return "cause unknown";
+    case ERROR_GRACEFUL_DISCONNECT: return "the other side closed it";
+    case ERROR_CONNECTION_ABORTED: return "closed on this side";
+    case WAIT_TIMEOUT: return "sending timed out";
+    case ERROR_INVALID_DATA: return "incomplete frame";
+    default: return "network error " + std::to_string(fault);
+    }
+}
 void Channel::Close() {
     Cancel();
     const auto socket = impl_->socket.exchange(INVALID_SOCKET);
@@ -311,6 +339,7 @@ void Channel::Close() {
 }
 bool Channel::Connect(const std::string& host, uint16_t port, const std::string& pin, int timeoutMs) {
     if (!Startup() || timeoutMs <= 0 || port == 0) return false;
+    impl_->fault = 0;
     addrinfo hints{}; hints.ai_socktype = SOCK_STREAM; hints.ai_family = AF_UNSPEC;
     addrinfo* addresses = nullptr;
     // Profiles use numeric addresses: DNS cannot consume an unbounded connection deadline.
@@ -356,17 +385,17 @@ bool Channel::Read(void* destination, size_t size, int timeoutMs, HANDLE stop) {
             impl_->plainOffset += count; copied += count; continue;
         }
         impl_->plain.clear(); impl_->plainOffset = 0;
-        if (impl_->encrypted.empty() && !RawRead(impl_->socket, impl_->encrypted, deadline, stop)) break;
+        if (impl_->encrypted.empty() && !RawRead(impl_->socket, impl_->encrypted, deadline, stop)) { impl_->ReadFailed(); break; }
         SecBuffer buffers[4]{{static_cast<ULONG>(impl_->encrypted.size()), SECBUFFER_DATA, impl_->encrypted.data()},
             {0, SECBUFFER_EMPTY, nullptr}, {0, SECBUFFER_EMPTY, nullptr}, {0, SECBUFFER_EMPTY, nullptr}};
         SecBufferDesc description{SECBUFFER_VERSION, 4, buffers};
         auto status = DecryptMessage(&impl_->context, &description, 0, nullptr);
         if (status == SEC_E_INCOMPLETE_MESSAGE) {
-            if (!RawRead(impl_->socket, impl_->encrypted, deadline, stop)) break;
+            if (!RawRead(impl_->socket, impl_->encrypted, deadline, stop)) { impl_->ReadFailed(); break; }
             continue;
         }
         // Renegotiation/re-authentication is not accepted on an established job channel.
-        if (status != SEC_E_OK) { SetLastError(ERROR_BROKEN_PIPE); break; }
+        if (status != SEC_E_OK) { SetLastError(static_cast<DWORD>(status)); impl_->ReadFailed(); break; }
         std::vector<uint8_t> extra;
         for (const auto& buffer : buffers) {
             if (buffer.BufferType == SECBUFFER_DATA) {
@@ -379,7 +408,7 @@ bool Channel::Read(void* destination, size_t size, int timeoutMs, HANDLE stop) {
     }
     if (copied == size) return true;
     // A partial IPC frame must never become the header of another request.
-    if (copied) { SetLastError(ERROR_INVALID_DATA); Cancel(); }
+    if (copied) { impl_->Fail(ERROR_INVALID_DATA); Cancel(); SetLastError(ERROR_INVALID_DATA); }
     return false;
 }
 bool Channel::Write(const void* source, size_t size, int timeoutMs) {
@@ -399,9 +428,11 @@ bool Channel::Write(const void* source, size_t size, int timeoutMs) {
             {impl_->sizes.cbTrailer, SECBUFFER_STREAM_TRAILER, record.data() + impl_->sizes.cbHeader + count},
             {0, SECBUFFER_EMPTY, nullptr}};
         SecBufferDesc description{SECBUFFER_VERSION, 4, buffers};
-        if (EncryptMessage(&impl_->context, 0, &description, 0) != SEC_E_OK ||
-            !RawWrite(impl_->socket, record.data(), buffers[0].cbBuffer + buffers[1].cbBuffer + buffers[2].cbBuffer, deadline)) {
-            Cancel(); return false;
+        const auto status = EncryptMessage(&impl_->context, 0, &description, 0);
+        if (status != SEC_E_OK || !RawWrite(impl_->socket, record.data(),
+                buffers[0].cbBuffer + buffers[1].cbBuffer + buffers[2].cbBuffer, deadline)) {
+            const DWORD error = status != SEC_E_OK ? static_cast<DWORD>(status) : GetLastError();
+            impl_->Fail(error); Cancel(); SetLastError(error); return false;
         }
         input += count; size -= count;
     }

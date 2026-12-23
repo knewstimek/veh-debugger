@@ -197,6 +197,7 @@ struct Attempts {
 void Serve(const std::shared_ptr<Channel>& channel, uintptr_t socket, const Configuration& config,
     Registry& registry, std::atomic<bool>& authenticated) {
     std::shared_ptr<WorkOwner> owner;
+    std::string ended = "the request could not be handled";
     try {
         const auto deadline = GetTickCount64() + 8000;
         auto remaining = [&] { const auto now = GetTickCount64(); return now < deadline ? static_cast<int>(deadline - now) : 0; };
@@ -209,19 +210,20 @@ void Serve(const std::shared_ptr<Channel>& channel, uintptr_t socket, const Conf
         if (!request.is_object()) throw std::invalid_argument("request");
         const auto heartbeat = request.contains("heartbeat_ms") ? Unsigned(request.at("heartbeat_ms")) : 10000u;
         if (heartbeat < 100 || heartbeat > 60000) throw std::invalid_argument("heartbeat");
-        const int idleRead = static_cast<int>(heartbeat + heartbeat / 2);
+        // The frontend gives up on this side after 3 silent intervals; so does this side on it.
+        const int idleRead = static_cast<int>(3 * heartbeat);
         std::string code; bool outcomeUnknown = true; Json diagnostics;
         owner = registry.Open(request, channel, code, outcomeUnknown, diagnostics);
         Json reply = owner ? owner->Describe() : Json{{"success", false}, {"code", code}, {"outcome_unknown", outcomeUnknown}};
         if (!owner && diagnostics.is_object() && !diagnostics.empty()) reply["diagnostics"] = std::move(diagnostics);
         auto text = reply.dump();
         if (!WriteControl(*channel, Control::Work, text.data(), static_cast<uint32_t>(text.size()), 5000) || !owner) {
-            if (owner) owner->Unbind(channel);
+            if (owner) owner->Unbind(channel, DescribeFault(channel->Fault()));
             channel->Cancel(); return;
         }
         IpcHeader ready{static_cast<uint32_t>(IpcEvent::Ready), 0};
         if (!channel->Write(&ready, sizeof(ready), 5000) || !owner->Activate(channel)) {
-            owner->Unbind(channel); channel->Cancel(); return;
+            owner->Unbind(channel, DescribeFault(channel->Fault())); channel->Cancel(); return;
         }
         for (int wait = idleRead;;) {
             IpcHeader header{};
@@ -229,19 +231,23 @@ void Serve(const std::shared_ptr<Channel>& channel, uintptr_t socket, const Conf
                 // Synchronous commands suppress frontend heartbeats, so an empty
                 // input timeout counts only from the end of the last command.
                 // Partial frames and socket errors still terminate the connection.
-                if (GetLastError() == WAIT_TIMEOUT && (wait = owner->IdleRemaining(channel, idleRead)) > 0) continue;
+                const bool silent = GetLastError() == WAIT_TIMEOUT;
+                if (silent && (wait = owner->IdleRemaining(channel, idleRead)) > 0) continue;
+                ended = silent ? "no input for 3 heartbeat intervals" : DescribeFault(channel->Fault());
                 break;
             }
             wait = idleRead;
-            if (header.command >= 0x1000 || header.payloadSize > 64 * 1024 * 1024) break;
+            if (header.command >= 0x1000 || header.payloadSize > 64 * 1024 * 1024) { ended = "invalid frame"; break; }
             std::vector<uint8_t> payload(header.payloadSize);
-            if (header.payloadSize && !channel->Read(payload.data(), payload.size(), 15000)) break;
-            if (!owner->Submit(channel, header.command, std::move(payload))) break;
+            if (header.payloadSize && !channel->Read(payload.data(), payload.size(), 15000)) {
+                ended = "incomplete request, " + DescribeFault(channel->Fault()); break;
+            }
+            if (!owner->Submit(channel, header.command, std::move(payload))) { ended = "the work is ending or its queue is full"; break; }
         }
     } catch (...) {
         // Fixed status only: parsed requests, exception messages and credentials never enter logs.
     }
-    if (owner) owner->Unbind(channel);
+    if (owner) owner->Unbind(channel, ended);
     channel->Cancel();
 }
 struct Client {

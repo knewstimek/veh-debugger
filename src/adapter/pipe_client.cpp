@@ -1,5 +1,6 @@
 #include "pipe_client.h"
 #include "logger.h"
+#include "../common/overlapped_io.h"
 #include <chrono>
 
 namespace veh {
@@ -7,95 +8,21 @@ namespace veh {
 // --- Overlapped I/O helpers ---
 
 bool PipeClient::AsyncReadExact(void* buf, DWORD size, DWORD timeoutMs) {
-	DWORD totalRead = 0;
-	while (totalRead < size) {
-		OVERLAPPED ov = {};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-
-		DWORD bytesRead = 0;
-		BOOL ok = ReadFile(pipe_, static_cast<uint8_t*>(buf) + totalRead,
-		                   size - totalRead, &bytesRead, &ov);
-
-		if (!ok && GetLastError() != ERROR_IO_PENDING) {
-			CloseHandle(ov.hEvent);
-			return false;
-		}
-
-		if (ok) {
-			// 즉시 완료
-			CloseHandle(ov.hEvent);
-			if (bytesRead == 0) return false;
-			totalRead += bytesRead;
-			continue;
-		}
-
-		// 비동기 대기
-		HANDLE events[] = { ov.hEvent, stopEvent_ };
-		DWORD nEvents = stopEvent_ ? 2 : 1;
-		DWORD wait = WaitForMultipleObjects(nEvents, events, FALSE, timeoutMs);
-
-		if (wait == WAIT_OBJECT_0) {
-			BOOL res = GetOverlappedResult(pipe_, &ov, &bytesRead, FALSE);
-			CloseHandle(ov.hEvent);
-			if (!res || bytesRead == 0) return false;
-			totalRead += bytesRead;
-		} else {
-			CancelIoEx(pipe_, &ov);
-			{ DWORD drained = 0; (void)GetOverlappedResult(pipe_, &ov, &drained, TRUE); }
-			CloseHandle(ov.hEvent);
-			// CancelIoEx/CloseHandle가 GetLastError()를 덮어쓰므로
-			// 호출자가 타임아웃과 실제 오류를 구분할 수 있도록 명시적으로 설정
-			SetLastError(wait == WAIT_TIMEOUT ? WAIT_TIMEOUT : ERROR_OPERATION_ABORTED);
-			return false;
-		}
-	}
-	return true;
+	return TransferExact(pipe_, false, buf, size, timeoutMs, stopEvent_);
 }
 
 bool PipeClient::AsyncWriteExact(const void* buf, DWORD size, DWORD timeoutMs) {
-	DWORD totalWritten = 0;
-	while (totalWritten < size) {
-		OVERLAPPED ov = {};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-
-		DWORD bytesWritten = 0;
-		BOOL ok = WriteFile(pipe_, static_cast<const uint8_t*>(buf) + totalWritten,
-		                    size - totalWritten, &bytesWritten, &ov);
-
-		if (!ok && GetLastError() != ERROR_IO_PENDING) {
-			CloseHandle(ov.hEvent);
-			return false;
-		}
-
-		if (ok) {
-			CloseHandle(ov.hEvent);
-			if (bytesWritten == 0) return false;
-			totalWritten += bytesWritten;
-			continue;
-		}
-
-		HANDLE events[] = { ov.hEvent, stopEvent_ };
-		DWORD nEvents = stopEvent_ ? 2 : 1;
-		DWORD wait = WaitForMultipleObjects(nEvents, events, FALSE, timeoutMs);
-
-		if (wait == WAIT_OBJECT_0) {
-			BOOL res = GetOverlappedResult(pipe_, &ov, &bytesWritten, FALSE);
-			CloseHandle(ov.hEvent);
-			if (!res || bytesWritten == 0) return false;
-			totalWritten += bytesWritten;
-		} else {
-			CancelIoEx(pipe_, &ov);
-			{ DWORD drained = 0; (void)GetOverlappedResult(pipe_, &ov, &drained, TRUE); }
-			CloseHandle(ov.hEvent);
-			return false;
-		}
-	}
-	return true;
+	return TransferExact(pipe_, true, const_cast<void*>(buf), size, timeoutMs, stopEvent_);
 }
 
 // --- Connection ---
+
+std::string PipeClient::CloseReason() const {
+	const uint32_t error = closeError_;
+	return error == WAIT_TIMEOUT ? "no traffic for 3 heartbeat intervals" :
+		error == ERROR_INVALID_DATA ? "incomplete frame" :
+		error ? "error " + std::to_string(error) : "closed on this side";
+}
 
 uint32_t PipeClient::PeerProcessId() const {
 	ULONG pid = 0;
@@ -108,6 +35,7 @@ bool PipeClient::Connect(uint32_t targetPid, int timeoutMs) {
 
 bool PipeClient::ConnectToPeer(uint32_t targetPid, int timeoutMs, HANDLE peerProcess) {
 	const std::wstring pipeName = pipeName_.empty() ? GetPipeName(targetPid) : pipeName_;
+	closeError_ = 0;
 
 	stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	{ std::lock_guard<std::mutex> lock(responseMutex_);
@@ -412,11 +340,9 @@ void PipeClient::ReaderThread() {
 			// 타임아웃은 정상 (하트비트가 올 때까지 대기)
 			// AsyncReadExact는 타임아웃 시 SetLastError(WAIT_TIMEOUT)을 설정함
 			DWORD err = GetLastError();
-			if (err != ERROR_OPERATION_ABORTED && err != WAIT_TIMEOUT
-				&& err != ERROR_IO_PENDING) {
-				// ERROR_IO_PENDING(997)은 비동기 I/O 취소 후 잔여 상태일 수 있으므로 무시
-				// 실제 파이프 오류(ERROR_BROKEN_PIPE=109 등)만 치명적으로 처리
+			if (err != ERROR_OPERATION_ABORTED && err != WAIT_TIMEOUT) {
 				LOG_ERROR("Pipe read error: %u", err);
+				closeError_ = err;
 				connected_ = false;
 			}
 			continue;  // 타임아웃이면 재시도
@@ -426,6 +352,7 @@ void PipeClient::ReaderThread() {
 
 		if (hdr.payloadSize > 64 * 1024 * 1024) {
 			LOG_ERROR("Payload too large: %u", hdr.payloadSize);
+			closeError_ = ERROR_INSUFFICIENT_BUFFER;
 			{
 				std::lock_guard<std::mutex> lock(responseMutex_);
 				responseFailure_ = PipeExchangeFailure::PayloadTooLarge;
@@ -438,11 +365,13 @@ void PipeClient::ReaderThread() {
 		std::vector<uint8_t> payload(hdr.payloadSize);
 		if (hdr.payloadSize > 0) {
 			if (!AsyncReadExact(payload.data(), hdr.payloadSize, 15000)) {
-				LOG_ERROR("Pipe payload read failed");
+				const DWORD error = GetLastError();
+				LOG_ERROR("Pipe payload read failed: %lu", error);
+				closeError_ = error == WAIT_TIMEOUT ? ERROR_INVALID_DATA : error;
 				{
 					std::lock_guard<std::mutex> lock(responseMutex_);
 					responseFailure_ = PipeExchangeFailure::PayloadReadFailed;
-					responseSystemError_ = GetLastError();
+					responseSystemError_ = error;
 					responseAdvertisedPayloadSize_ = hdr.payloadSize;
 				}
 				connected_ = false;
@@ -537,6 +466,7 @@ void PipeClient::HeartbeatThread() {
 		if (elapsed > 3ull * heartbeatIntervalMs_) {
 			if (AwaitingReply()) continue;
 			LOG_ERROR("Heartbeat timeout: no response for %llu ms", elapsed);
+			closeError_ = WAIT_TIMEOUT;
 			connected_ = false;
 			if (stopEvent_) SetEvent(stopEvent_);
 			break;

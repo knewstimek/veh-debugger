@@ -55,6 +55,9 @@ startup arguments are chosen by the resident profile; callers cannot override
 them over the network. Do not put credentials in backend arguments.
 Optional `stderr_file` appends agent stderr to a local log, never sent to clients;
 an unopenable log fails `stage=agent_start`. Without it, agent stderr is discarded.
+The runner adds its own `runner:` lines there (UTC time, first digits of the work
+ID, PID): backend started, client connected, why a client connection ended, why
+the work ended and the backend's exit code. They hold fixed text and codes only.
 Optional `detach_timeout_ms` (1-60000, default 3000) bounds the wait for the
 agent's Detach/Shutdown acknowledgement.
 
@@ -192,11 +195,15 @@ quota, and does not reset earlier failures. Repeated valid attach/detach is not
 subject to a per-minute connection count. Authentication and control exchanges use
 bounded local monotonic deadlines. A synchronous command keeps its connection
 through idle input intervals while its bounded backend command deadline runs;
-the 15-second input wait does not cut a longer active operation short.
+the input wait does not cut a longer active operation short. That wait is 3
+heartbeat intervals (30 seconds by default), the same limit after which the
+frontend gives up on a silent runner.
 
 Unexpected disconnection retains the backend and its events for up to 60 seconds.
 Attach again with the same backend, scope, and PID to resume that work; the returned
-`backend.remote.work_id` remains stable. One connection owns a work at a time.
+`backend.remote.work_id` remains stable. The error of a tool that finds the
+connection closed gives the reason this side saw and says to attach again; do not
+detach first, because that ends the work. One connection owns a work at a time.
 Reconnect refuses while an accepted command remains in flight. Commands are
 never automatically replayed. `backend.remote.outcome_unknown` reports uncertain
 delivery/effects; inspect target state before issuing another mutating command.

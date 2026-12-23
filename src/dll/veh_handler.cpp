@@ -11,6 +11,7 @@
 #include "threads.h"
 #include "syscall_resolver.h"
 #include "../common/logger.h"
+#include "../common/overlapped_io.h"
 
 // __try/__except requires separate function (no C++ destructors allowed)
 static uint64_t ReadCallerFromStack(const CONTEXT* ctx) {
@@ -1443,24 +1444,7 @@ bool VehHandler::AppendBasicTraceCodeStream(const void* data, size_t size) {
 }
 
 static bool WriteTraceStreamExact(HANDLE pipe, const void* data, DWORD size) {
-	const auto* cursor = static_cast<const uint8_t*>(data);
-	DWORD total = 0;
-	while (total < size) {
-		OVERLAPPED ov{};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-		DWORD written = 0;
-		BOOL ok = WriteFile(pipe, cursor + total, size - total, &written, &ov);
-		if (!ok && GetLastError() == ERROR_IO_PENDING) {
-			DWORD wait = WaitForSingleObject(ov.hEvent, 10000);
-			if (wait == WAIT_OBJECT_0) ok = GetOverlappedResult(pipe, &ov, &written, FALSE);
-			else { CancelIoEx(pipe, &ov); ok = FALSE; }
-		}
-		CloseHandle(ov.hEvent);
-		if (!ok || !written) return false;
-		total += written;
-	}
-	return true;
+	return TransferExact(pipe, true, const_cast<void*>(data), size, 10000, nullptr);
 }
 
 void VehHandler::RunBasicTraceCodeStreamWriter() {

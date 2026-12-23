@@ -70,6 +70,8 @@ public:
 	// Process serving the connection (0 if unknown), to check it is the one we started.
 	virtual uint32_t PeerProcessId() const { return 0; }
 	virtual bool IsRemote() const { return false; }
+	// Why a connection that worked is closed; meaningful only while !IsConnected().
+	virtual std::string CloseReason() const { return "cause unknown"; }
 };
 
 } // namespace veh

@@ -13,6 +13,7 @@
 #include "module_identity.h"
 #include "syscall_resolver.h"
 #include "../common/ipc_protocol.h"
+#include "../common/overlapped_io.h"
 #include "../common/logger.h"
 
 #include <tlhelp32.h>
@@ -618,92 +619,11 @@ PipeServer& PipeServer::Instance() {
 // --- Overlapped I/O helpers ---
 
 bool PipeServer::AsyncReadExact(void* buf, DWORD size, DWORD timeoutMs) {
-	DWORD totalRead = 0;
-	while (totalRead < size) {
-		OVERLAPPED ov = {};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-
-		DWORD bytesRead = 0;
-		BOOL ok = ReadFile(pipe_, static_cast<uint8_t*>(buf) + totalRead,
-		                   size - totalRead, &bytesRead, &ov);
-
-		if (!ok && GetLastError() != ERROR_IO_PENDING) {
-			DWORD error = GetLastError();
-			CloseHandle(ov.hEvent);
-			SetLastError(error);
-			return false;
-		}
-
-		if (ok) {
-			CloseHandle(ov.hEvent);
-			if (bytesRead == 0) return false;
-			totalRead += bytesRead;
-			continue;
-		}
-
-		HANDLE events[] = { ov.hEvent, stopEvent_ };
-		DWORD nEvents = stopEvent_ ? 2 : 1;
-		DWORD wait = WaitForMultipleObjects(nEvents, events, FALSE, timeoutMs);
-
-		if (wait == WAIT_OBJECT_0) {
-			BOOL completed = GetOverlappedResult(pipe_, &ov, &bytesRead, FALSE);
-			DWORD error = completed ? ERROR_SUCCESS : GetLastError();
-			CloseHandle(ov.hEvent);
-			if (!completed || bytesRead == 0) {
-				SetLastError(completed ? ERROR_BROKEN_PIPE : error);
-				return false;
-			}
-			totalRead += bytesRead;
-		} else {
-			CancelIoEx(pipe_, &ov);
-			CloseHandle(ov.hEvent);
-			SetLastError(wait == WAIT_TIMEOUT ? WAIT_TIMEOUT : ERROR_OPERATION_ABORTED);
-			return false;  // 타임아웃 or stop
-		}
-	}
-	return true;
+	return TransferExact(pipe_, false, buf, size, timeoutMs, stopEvent_);
 }
 
 bool PipeServer::AsyncWriteExact(const void* buf, DWORD size, DWORD timeoutMs) {
-	DWORD totalWritten = 0;
-	while (totalWritten < size) {
-		OVERLAPPED ov = {};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-
-		DWORD bytesWritten = 0;
-		BOOL ok = WriteFile(pipe_, static_cast<const uint8_t*>(buf) + totalWritten,
-		                    size - totalWritten, &bytesWritten, &ov);
-
-		if (!ok && GetLastError() != ERROR_IO_PENDING) {
-			CloseHandle(ov.hEvent);
-			return false;
-		}
-
-		if (ok) {
-			CloseHandle(ov.hEvent);
-			if (bytesWritten == 0) return false;
-			totalWritten += bytesWritten;
-			continue;
-		}
-
-		HANDLE events[] = { ov.hEvent, stopEvent_ };
-		DWORD nEvents = stopEvent_ ? 2 : 1;
-		DWORD wait = WaitForMultipleObjects(nEvents, events, FALSE, timeoutMs);
-
-		if (wait == WAIT_OBJECT_0) {
-			GetOverlappedResult(pipe_, &ov, &bytesWritten, FALSE);
-			CloseHandle(ov.hEvent);
-			if (bytesWritten == 0) return false;
-			totalWritten += bytesWritten;
-		} else {
-			CancelIoEx(pipe_, &ov);
-			CloseHandle(ov.hEvent);
-			return false;
-		}
-	}
-	return true;
+	return TransferExact(pipe_, true, const_cast<void*>(buf), size, timeoutMs, stopEvent_);
 }
 
 // --- Lifecycle ---
@@ -865,8 +785,7 @@ void PipeServer::ServerThread() {
 			if (!AsyncReadExact(&hdr, sizeof(hdr), READ_TIMEOUT_MS)) {
 				if (!running_ || !connected_) break;
 				DWORD readError = GetLastError();
-				if (readError != WAIT_TIMEOUT && readError != ERROR_OPERATION_ABORTED &&
-					readError != ERROR_IO_PENDING) {
+				if (readError != WAIT_TIMEOUT && readError != ERROR_OPERATION_ABORTED) {
 					LOG_WARN("Control pipe disconnected: %lu", readError);
 					connected_ = false;
 					break;

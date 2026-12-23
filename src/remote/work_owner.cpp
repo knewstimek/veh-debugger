@@ -83,6 +83,20 @@ std::shared_ptr<WorkOwner> WorkOwner::Open(const BackendProfile& profile, const 
     owner->worker_ = std::thread([owner] { owner->Worker(); });
     return owner;
 }
+void WorkOwner::Log(const std::string& text) const {
+    if (log_.empty()) return;
+    const HANDLE file = CreateFileW(log_.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    SYSTEMTIME now{}; GetSystemTime(&now);
+    char head[96];
+    snprintf(head, sizeof(head), "runner: %04u-%02u-%02uT%02u:%02u:%02u.%03uZ work %.8s pid %u: ", now.wYear, now.wMonth,
+        now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, id_.c_str(), pid_);
+    const auto line = head + text + "\r\n"; // one append, so lines of the agent cannot split it
+    DWORD written = 0;
+    WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    CloseHandle(file);
+}
 Json WorkOwner::StartupFailure() const {
     Json diagnostics; CaptureStartupFailure(diagnostics); return diagnostics;
 }
@@ -108,7 +122,7 @@ bool WorkOwner::Initialize(const BackendProfile& profile, const Json& request, s
     scope_ = request.at("target_scope").get<std::string>();
     backendName_ = request.at("backend").get<std::string>();
     if (scope_ != profile.scope) { code = "invalid"; return false; }
-    detachTimeoutMs_ = profile.detachTimeoutMs;
+    detachTimeoutMs_ = profile.detachTimeoutMs; log_ = profile.stderrFile;
     const auto operation = request.at("operation").get<std::string>();
     if (operation != "attach" && operation != "launch") { code = "invalid"; return false; }
     if (operation == "launch" && (scope_ != "host" || !profile.allowLaunch)) { code = "unsupported"; return false; }
@@ -214,6 +228,7 @@ bool WorkOwner::Initialize(const BackendProfile& profile, const Json& request, s
     startupStage_ = "target_resume";
     if (operation == "launch" && !request.at("launch").value("stopOnEntry", true) && !ResumeLaunchThread(0)) return false;
     disconnectedAt_ = GetTickCount64();
+    Log("backend process " + std::to_string(pi.dwProcessId) + " started");
     code.clear();
     startupDiagnostics_.Close();
     return true;
@@ -251,7 +266,7 @@ void CALLBACK WorkOwner::AgentExited(void* context, BOOLEAN) {
     // An agent normally exits right after acknowledging Detach. The worker still
     // owes that acknowledgement to the frontend and closes the work after it.
     if (owner->FinalRequestPending()) { owner->cv_.notify_all(); return; }
-    owner->closing_ = true;
+    owner->closing_ = true; owner->Ending("the backend process exited on its own");
     owner->outcomeUnknown_ = owner->outcomeUnknown_ || owner->inFlight_ || !owner->requests_.empty();
     if (owner->peer_) owner->peer_->Cancel();
     owner->cv_.notify_all();
@@ -288,9 +303,10 @@ bool WorkOwner::Reserve(const std::shared_ptr<Channel>& peer) {
 }
 bool WorkOwner::Activate(const std::shared_ptr<Channel>& peer) {
     { std::lock_guard<std::mutex> lock(mutex_); if (peer_ != peer || closing_) return false; active_ = true; }
+    Log(epoch_ > 1 ? "client connected again" : "client connected");
     return FlushEvents();
 }
-void WorkOwner::Unbind(const std::shared_ptr<Channel>& peer) {
+void WorkOwner::Unbind(const std::shared_ptr<Channel>& peer, const std::string& reason) {
     std::function<void()> notify;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -299,13 +315,14 @@ void WorkOwner::Unbind(const std::shared_ptr<Channel>& peer) {
         if (inFlight_ || !requests_.empty()) outcomeUnknown_ = true;
         notify = notify_;
     }
+    Log("client connection ended: " + reason);
     if (notify) notify();
 }
 bool WorkOwner::Send(const std::shared_ptr<Channel>& peer, uint32_t command, const void* data, uint32_t size) {
     std::lock_guard<std::mutex> lock(sendMutex_);
     IpcHeader header{command, size};
     if (peer->Write(&header, sizeof(header), 15000) && (!size || peer->Write(data, size, 15000))) return true;
-    peer->Cancel(); Unbind(peer); return false;
+    peer->Cancel(); Unbind(peer, DescribeFault(peer->Fault())); return false;
 }
 void WorkOwner::OnEvent(uint32_t command, const uint8_t* data, uint32_t size) {
     {
@@ -314,7 +331,7 @@ void WorkOwner::OnEvent(uint32_t command, const uint8_t* data, uint32_t size) {
         // Ready is generated once for each authenticated work connection.
         if (command == static_cast<uint32_t>(IpcEvent::Ready)) return;
         if (events_.size() >= 256 || eventBytes_ + size > 4 * 1024 * 1024) {
-            closing_ = true;
+            closing_ = true; Ending("too many undelivered events");
             if (peer_) peer_->Cancel();
             if (notify_) notify_();
             return;
@@ -342,7 +359,7 @@ bool WorkOwner::FlushEvents() {
             {
                 std::lock_guard<std::mutex> lock(mutex_); outcomeUnknown_ = true;
             }
-            peer->Cancel(); Unbind(peer); return false;
+            peer->Cancel(); Unbind(peer, DescribeFault(peer->Fault())); return false;
         }
     }
 }
@@ -406,6 +423,8 @@ std::vector<uint8_t> WorkOwner::Execute(const Request& request, bool& response) 
     if (!backend_->SendAndReceive(command, request.payload.data(), static_cast<uint32_t>(request.payload.size()), result, 600000)) {
         std::lock_guard<std::mutex> lock(mutex_);
         outcomeUnknown_ = true; closing_ = true; if (peer_) peer_->Cancel();
+        Ending("the backend did not answer command " + std::to_string(request.command) +
+            (backend_->IsConnected() ? "" : ", its connection was lost: " + backend_->CloseReason()));
         return {};
     }
     if (resumedThread && result.size() >= sizeof(ContinueResponse)) {
@@ -462,7 +481,7 @@ void WorkOwner::Worker() {
             std::lock_guard<std::mutex> lock(mutex_);
             if (response && !delivered) outcomeUnknown_ = true;
             inFlight_ = false; commandEndedAt_ = GetTickCount64();
-            if (final) { closing_ = true; if (peer_) peer_->Cancel(); }
+            if (final) { closing_ = true; Ending("detached"); if (peer_) peer_->Cancel(); }
         }
         if (notify_) notify_();
     }
@@ -472,7 +491,13 @@ void WorkOwner::Stop() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) return;
-        if (published_ && BackendUnavailable()) releaseTarget_ = true;
+        const bool unavailable = BackendUnavailable();
+        if (published_ && unavailable) releaseTarget_ = true;
+        // After a specific cause: how the reaper or a failed start got here.
+        if (!worker_.joinable()) Ending(std::string("start failed at ") + startupStage_);
+        else if (unavailable) Ending("the backend connection was lost, " + (backend_ ? backend_->CloseReason() : "cause unknown"));
+        else if (!peer_ && GetTickCount64() >= disconnectedAt_ + 60000) Ending("no client for 60 seconds");
+        else Ending("the runner is stopping");
         stopped_ = true; closing_ = true; peer = peer_; peer_.reset(); cv_.notify_all();
     }
     if (peer) peer->Cancel();
@@ -488,9 +513,14 @@ void WorkOwner::Stop() {
     }
     if (worker_.joinable()) worker_.join();
     if (agentProcess_) {
-        if (WaitForSingleObject(agentProcess_, 2000) == WAIT_TIMEOUT) {
+        const bool stuck = WaitForSingleObject(agentProcess_, 2000) == WAIT_TIMEOUT;
+        if (stuck) {
             TerminateProcess(agentProcess_, 1); WaitForSingleObject(agentProcess_, 2000);
         }
+        DWORD exitCode = 0;
+        GetExitCodeProcess(agentProcess_, &exitCode);
+        Log("work ended: " + endReason_ + (stuck ? "; the backend process had to be terminated" :
+            "; backend exit code " + std::to_string(exitCode)));
         CloseHandle(agentProcess_); agentProcess_ = nullptr;
     }
     if (releaseTarget_) ResumeLaunchThread(0);

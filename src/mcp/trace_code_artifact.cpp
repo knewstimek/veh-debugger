@@ -1,4 +1,5 @@
 #include "trace_code_artifact.h"
+#include "../common/overlapped_io.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -133,24 +134,7 @@ bool TraceCodeArtifactReceiver::Start(const std::string& requestedPath, uint32_t
 }
 
 bool TraceCodeArtifactReceiver::ReadExact(void* data, DWORD size) {
-	DWORD total = 0;
-	while (total < size) {
-		OVERLAPPED ov{};
-		ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-		if (!ov.hEvent) return false;
-		DWORD read = 0;
-		BOOL ok = ReadFile(pipe_, static_cast<uint8_t*>(data) + total, size - total, &read, &ov);
-		if (!ok && GetLastError() == ERROR_IO_PENDING) {
-			HANDLE waits[] = {ov.hEvent, stopEvent_};
-			DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-			if (wait == WAIT_OBJECT_0) ok = GetOverlappedResult(pipe_, &ov, &read, FALSE);
-			else { CancelIoEx(pipe_, &ov); ok = FALSE; }
-		}
-		CloseHandle(ov.hEvent);
-		if (!ok || !read) return false;
-		total += read;
-	}
-	return true;
+	return TransferExact(pipe_, false, data, size, INFINITE, stopEvent_);
 }
 
 void TraceCodeArtifactReceiver::Fail(const std::string& message) {

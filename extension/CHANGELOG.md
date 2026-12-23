@@ -24,7 +24,13 @@
 
 - Requests to a remote backend wait at least 30 seconds for the reply, as those to a local guest backend already did. They gave up after 3 seconds, so a short stall of the network failed them, and later requests of the same kind were refused until the late reply came.
 
-- `veh-remote-runner` no longer drops the connection right after a command that ran about as long as its idle limit (15 seconds by default). The limit now counts from the end of the command, because the frontend sends no heartbeat while a command runs.
+- A session no longer breaks when a reply reaches the pipe at the moment a wait for it times out. The bytes that had arrived were dropped, the next ones were read as a new header, and the connection closed. A client that asked every 5 seconds met this most easily, because that wait is also 5 seconds. The debugger DLL had the same fault on its side of the pipe.
+
+- `veh-remote-runner` no longer drops the connection right after a command that ran about as long as its idle limit. The limit now counts from the end of the command, because the frontend sends no heartbeat while a command runs. It is 3 heartbeat intervals (30 seconds by default) instead of 1.5, the same as the frontend's limit for a silent runner.
+
+- `veh_protect_memory` says when the backend used another method than the requested one (`requested_method` and `note`). A hypervisor backend uses `nt` for every method, and only the `method` field showed it.
+
+- When a remote connection closes, the error gives the reason and says to attach again within 60 seconds to continue the same work. `veh-remote-runner` writes why a connection or a work ended to the backend's `stderr_file`.
 
 - When a backend does not confirm its cleanup, the `veh_detach` message says that the target, or its VM, may still be paused. `backendCleanupConfirmed` is `false` there, as before.
 

@@ -213,14 +213,70 @@ class DropWorkReplyProxy:
                     sender.join(timeout=5)
                     assert not sender.is_alive(), "proxy request worker remains"
 
-    def __exit__(self, *_):
-        self.stop.set()
-        self.listener.close()
+    def cut(self):
+        """End the current connection on both sides; the next one is served again."""
         with self.lock:
             for connection in self.sockets:
                 self._close(connection)
+            self.sockets.clear()
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.listener.close()
+        self.cut()
         self.thread.join(timeout=5)
         assert not self.thread.is_alive(), "proxy server remains"
+
+
+def lost_connection_checks(client, port, pin, token, mappings, table, log):
+    def work_log(pid):
+        lines = [line for line in log.read_text(encoding="ascii").splitlines() if f" pid {pid}: " in line]
+        assert all(line.startswith("runner: 20") for line in lines), lines
+        return [line.split(f" pid {pid}: ", 1)[1] for line in lines]
+
+    def wait_for(found, message):
+        deadline = time.monotonic() + 5
+        while not found():
+            assert time.monotonic() < deadline, message()
+            threading.Event().wait(0.02)
+
+    selection = {"backend": "logged", "pid": 424250}
+    with DropWorkReplyProxy(port) as proxy:
+        proxy.dropped.set()  # forward everything; only cut() ends a connection
+        proxy.rejected_retry_handshake.set()
+        mappings["logged"]["remote"]["port"] = proxy.port
+        table.write_text(json.dumps(mappings), encoding="utf-8")
+        first = client.tool("veh_attach", selection, timeout=25)
+        assert first.get("success"), first
+        proxy.cut()
+        errors = []
+        def closed():
+            errors.append(client.tool("veh_threads").get("error", ""))
+            return "Remote backend connection closed (" in errors[-1]
+        wait_for(closed, lambda: errors)
+        assert "cause unknown" not in errors[-1] and "Attach again with the same arguments within 60 seconds" in errors[-1], errors[-1]
+        again = client.tool("veh_attach", selection, timeout=25)
+        assert again.get("success"), again
+        assert again["backend"]["remote"]["work_id"] == first["backend"]["remote"]["work_id"], "the work was not kept"
+        assert client.tool("veh_detach").get("success")
+    wait_for(lambda: any(line.startswith("work ended") for line in work_log(424250)), lambda: work_log(424250))
+    lines = work_log(424250)
+    assert lines[0].startswith("backend process ") and lines[1] == "client connected", lines
+    # A cut connection ends either cleanly or with the network's error.
+    assert lines[2] in ("client connection ended: the other side closed it",
+                        "client connection ended: network error 10054"), lines
+    assert lines[3] == "client connected again" and lines[-1] == "work ended: detached; backend exit code 0", lines
+
+    # A client that stops talking: 3 intervals of 200 ms, then the runner ends it.
+    peer, _ = raw_open(port, pin, token, {"backend": "logged", "operation": "attach", "target_scope": "guest",
+                                          "pid": 424251, "heartbeat_ms": 200})
+    try:
+        opened = time.monotonic()
+        ended = "client connection ended: no input for 3 heartbeat intervals"
+        wait_for(lambda: ended in work_log(424251), lambda: work_log(424251))
+        assert time.monotonic() - opened >= 0.5, "the idle limit is shorter than 3 heartbeat intervals"
+    finally:
+        peer.close()
 
 
 def wait_file(path, seconds=5):
@@ -647,14 +703,14 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
             assert client.tool("veh_threads")["count"] == 1
             passed("startup stage, real zero/37/high-bit exit codes and Win32 failure without private text")
             started = time.monotonic()
-            trace = client.tool("veh_trace_callers", {"address": "0x1000", "duration_ms": 3000}, timeout=15)
-            assert trace.get("totalHits") == 0 and time.monotonic() - started >= 2.9, "long command disconnected early"
+            trace = client.tool("veh_trace_callers", {"address": "0x1000", "duration_ms": 4000}, timeout=15)
+            assert trace.get("totalHits") == 0 and time.monotonic() - started >= 3.9, "long command disconnected early"
             assert client.tool("veh_threads")["count"] == 1, "long command lost connection"
-            passed("command twice the idle read deadline survives without extra authentication")
-            # The command ends just before the runner's 1.5 s deadline, counted from
+            passed("command past the idle read deadline survives without extra authentication")
+            # The command ends just before the runner's 3 s deadline, counted from
             # its request; the next frontend heartbeat can be a full second away.
             for _ in range(3):
-                assert "error" not in client.tool("veh_trace_callers", {"address": "0x1000", "duration_ms": 1400}, timeout=15)
+                assert "error" not in client.tool("veh_trace_callers", {"address": "0x1000", "duration_ms": 2900}, timeout=15)
                 threading.Event().wait(1.2)
                 assert client.tool("veh_threads").get("count") == 1, "connection lost right after a long command"
             passed("idle time counts from the end of a command")
@@ -847,6 +903,8 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
                 for alias, mode in (("silent", "silent-detach"), ("late", "late-detach"))}
             profile["backends"]["host"] = {"path": backend, "target_scope": "host", "args": ["--metadata", "host-cap"], "allow_launch": True}
             profile["backends"]["slow-reply"] = {"path": backend, "target_scope": "host", "args": ["--metadata", "host-late-reply"]}
+            profile["backends"]["logged"] = {"path": backend, "target_scope": "guest", "stderr_file": str(directory / "work.log"),
+                                             "args": ["--metadata", "delayed-trace"]}
             runner_profile.write_text(json.dumps(profile), encoding="utf-8")
             runner = subprocess.Popen([str(BIN / "veh-remote-runner.exe"), "--profile", str(runner_profile)],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
@@ -856,7 +914,7 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
             assert b"listening" in runner_lines.get(timeout=15)
             mappings = {alias: {"target_scope": "host" if alias in ("host", "slow-reply") else "guest", "remote": {
                 "address": "127.0.0.1", "port": port, "certificate_sha256": pin, "token_file": str(token_path),
-                "backend": alias, "timeout_ms": 20000}} for alias in ("silent", "late", "host", "slow-reply")}
+                "backend": alias, "timeout_ms": 20000}} for alias in ("silent", "late", "host", "slow-reply", "logged")}
             table.write_text(json.dumps(mappings), encoding="utf-8")
             lifecycle_checks(client, runner, directory, target_handles, port, pin, token)
             passed("missing/late detach replies, rapid reconnect and dead-agent replacement")
@@ -867,6 +925,8 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
             assert paused.get("success"), ("a remote reply after 4 seconds was given up", paused)
             assert client.tool("veh_detach").get("success")
             passed("a reply that takes 4 seconds still arrives")
+            lost_connection_checks(client, port, pin, token, mappings, table, directory / "work.log")
+            passed("a lost connection says how to continue, keeps the work and leaves its reason in the runner's log")
             dll_lifecycle_checks(directory, target_handles, clients)
             passed("real VEH DLL preserves delayed-read Detach and Shutdown acknowledgements")
         finally:

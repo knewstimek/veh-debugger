@@ -30,6 +30,7 @@ public:
     bool Connect(uint32_t ignoredPid, int timeoutMs = 7000) override;
     void Disconnect() override;
     bool IsRemote() const override { return true; }
+    std::string CloseReason() const override;
     uint32_t PeerProcessId() const override { return 0; }
     const RemoteWorkInfo& Work() const { return work_; }
     const std::string& Error() const { return error_; }

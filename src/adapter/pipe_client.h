@@ -33,6 +33,7 @@ public:
     bool ConnectToPeer(uint32_t targetPid, int timeoutMs, HANDLE peerProcess); // borrowed exact startup handle
 	void Disconnect() override;
 	bool IsConnected() const override { return connected_; }
+	std::string CloseReason() const override;
 
 	// Send command (fire-and-forget)
 	bool SendCommand(IpcCommand cmd, const void* payload = nullptr, uint32_t payloadSize = 0) override;
@@ -88,6 +89,7 @@ protected:
 	std::atomic<bool> heartbeatRunning_{false};
 	uint32_t heartbeatIntervalMs_ = 10000;
 	std::atomic<uint64_t> lastRecvTime_{0};  // GetTickCount64
+	std::atomic<uint32_t> closeError_{0};    // what closed it: WAIT_TIMEOUT = heartbeat silence
 
 	// 리더 스레드 시작 대기용
 	std::mutex readerReadyMutex_;
