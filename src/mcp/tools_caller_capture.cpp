@@ -296,8 +296,12 @@ json McpServer::ToolCallerCapture(const json& args) {
                     !f.contains("mask")||!f.contains("equals"))return {{"error","Each filter requires register, mask, equals"}};
                 auto& out=start.filters[i];const auto name=f["register"].get<std::string>();
                 const auto found=std::find(std::begin(kRegisters),std::end(kRegisters),name);
-                if(found==std::end(kRegisters)||!Hex(f["mask"],out.mask)||!Hex(f["equals"],out.expected))
-                    return {{"error","Invalid filter register or exact hexadecimal operand"}};
+                const auto invalid=[&](const char* field,const char* rule){
+                    return json{{"error","filters["+std::to_string(i)+"]."+field+" must be "+rule}};
+                };
+                if(found==std::end(kRegisters))return invalid("register","one of rax-rdx, rsi, rdi, rbp, rsp, r8-r15, rip, rflags");
+                if(!Hex(f["mask"],out.mask))return invalid("mask","a 64-bit hexadecimal string that starts with 0x");
+                if(!Hex(f["equals"],out.expected))return invalid("equals","a 64-bit hexadecimal string that starts with 0x");
                 out.reg=static_cast<uint32_t>(found-std::begin(kRegisters));
             }
         }

@@ -1499,7 +1499,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
                 {"filters", {{"type", "array"}, {"maxItems", 8}, {"items", {{"type", "object"}, {"properties", {
                     {"register", {{"type", "string"}}}, {"mask", {{"type", "string"}}}, {"equals", {{"type", "string"}}}
                 }}, {"required", json::array({"register", "mask", "equals"})}, {"additionalProperties", false}}},
-                    {"description", "Detailed start: AND of (integer register & hexadecimal mask) == hexadecimal equals; no dereferences"}}},
+                    {"description", "Detailed start: AND of (integer register & mask) == equals, both hexadecimal strings with 0x; no dereferences"}}},
                 {"output_file", {{"type", "object"}, {"properties", {{"path", {{"type", "string"}}},
                     {"format", {{"type", "string"}, {"enum", json::array({"json", "jsonl"})}}}}},
                     {"required", json::array({"path"})}, {"additionalProperties", false},

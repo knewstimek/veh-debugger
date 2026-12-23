@@ -195,12 +195,15 @@ def run(directory, owned):
             {"stack_bytes": 4097}, {"buffer_bytes": 215}, {"buffer_records": 0},
             {"filters": [{"register": "rcx", "mask": "0xf", "equals": "0x10"}]},
             {"filters": [{"register": "rcx", "mask": "0xff", "equals": "0x1", "extra": 1}]},
-            {"filters": [{"register": "xmm0", "mask": "0xff", "equals": "0x1"}]},
-            {"filters": [{"register": "rcx", "mask": "255", "equals": "0x1"}]},
             {"filters": [{}] * 9}, {"duration_sec": 1}, {"include_ip": False},
         ):
             assert "error" in call(client, "start", address="0x1000", **invalid), invalid
             assert good(call(client))["trace_id"] is None  # admission never submitted
+        valid = {"register": "rcx", "mask": "0xff", "equals": "0x1"}
+        for field, value in (("register", "xmm0"), ("mask", "255"), ("equals", "1")):
+            error = call(client, "start", address="0x1000", filters=[valid, {**valid, field: value}])["error"]
+            assert error.startswith(f"filters[1].{field} must be "), error
+        assert good(call(client))["trace_id"] is None
         for invalid in ({"trace_id": 9007199254740994}, {"trace_id": "09007199254740994"},
                         {"trace_id": "1", "cursor": 0}, {"trace_id": "1", "max": 257},
                         {"trace_id": "1", "output_file": {"path": "bad\0path"}}):

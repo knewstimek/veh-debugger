@@ -30,6 +30,8 @@
 
 - `veh_protect_memory` says when the backend used another method than the requested one (`requested_method` and `note`). A hypervisor backend uses `nt` for every method, and only the `method` field showed it.
 
+- A refused `veh_trace_callers` filter names the entry and the field at fault, and says that `mask` and `equals` need the `0x` prefix.
+
 - When a remote connection closes, the error gives the reason and says to attach again within 60 seconds to continue the same work. `veh-remote-runner` writes why a connection or a work ended to the backend's `stderr_file`.
 
 - When a backend does not confirm its cleanup, the `veh_detach` message says that the target, or its VM, may still be paused. `backendCleanupConfirmed` is `false` there, as before.
