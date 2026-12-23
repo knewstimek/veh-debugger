@@ -267,6 +267,7 @@ def lifecycle_checks(client, runner, directory, target_handles, port, pin, token
         for _ in range(2):
             detached = client.tool("veh_detach")
             assert detached.get("success") and detached.get("backendCleanupConfirmed") is False, detached
+            assert "may still be paused" in detached["message"], detached
             threading.Event().wait(0.5)
             attach(alias, pid)
         assert client.tool("veh_detach").get("success")
@@ -650,6 +651,13 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
             assert trace.get("totalHits") == 0 and time.monotonic() - started >= 2.9, "long command disconnected early"
             assert client.tool("veh_threads")["count"] == 1, "long command lost connection"
             passed("command twice the idle read deadline survives without extra authentication")
+            # The command ends just before the runner's 1.5 s deadline, counted from
+            # its request; the next frontend heartbeat can be a full second away.
+            for _ in range(3):
+                assert "error" not in client.tool("veh_trace_callers", {"address": "0x1000", "duration_ms": 1400}, timeout=15)
+                threading.Event().wait(1.2)
+                assert client.tool("veh_threads").get("count") == 1, "connection lost right after a long command"
+            passed("idle time counts from the end of a command")
             for tool_name, arguments, fragment in (
                 ("veh_set_breakpoint", {"address": "0x1000", "condition": "RAX == 1"}, "Conditional breakpoint"),
                 ("veh_trace_basic_blocks", {"threadId": 77, "code_output": "file"}, "Target-side file"),

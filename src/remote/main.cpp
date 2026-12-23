@@ -223,15 +223,16 @@ void Serve(const std::shared_ptr<Channel>& channel, uintptr_t socket, const Conf
         if (!channel->Write(&ready, sizeof(ready), 5000) || !owner->Activate(channel)) {
             owner->Unbind(channel); channel->Cancel(); return;
         }
-        for (;;) {
+        for (int wait = idleRead;;) {
             IpcHeader header{};
-            if (!channel->Read(&header, sizeof(header), idleRead)) {
-                // Synchronous commands suppress frontend heartbeats. An empty
-                // input timeout is not disconnection while bounded work owns it.
+            if (!channel->Read(&header, sizeof(header), wait)) {
+                // Synchronous commands suppress frontend heartbeats, so an empty
+                // input timeout counts only from the end of the last command.
                 // Partial frames and socket errors still terminate the connection.
-                if (GetLastError() == WAIT_TIMEOUT && owner->HasPendingWork(channel)) continue;
+                if (GetLastError() == WAIT_TIMEOUT && (wait = owner->IdleRemaining(channel, idleRead)) > 0) continue;
                 break;
             }
+            wait = idleRead;
             if (header.command >= 0x1000 || header.payloadSize > 64 * 1024 * 1024) break;
             std::vector<uint8_t> payload(header.payloadSize);
             if (header.payloadSize && !channel->Read(payload.data(), payload.size(), 15000)) break;

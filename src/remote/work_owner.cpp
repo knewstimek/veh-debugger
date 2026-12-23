@@ -268,9 +268,12 @@ bool WorkOwner::CleanupReady() const {
 bool WorkOwner::FinalRequestPending() const {
     return ending_ && !closing_ && (inFlight_ || !requests_.empty());
 }
-bool WorkOwner::HasPendingWork(const std::shared_ptr<Channel>& peer) const {
+int WorkOwner::IdleRemaining(const std::shared_ptr<Channel>& peer, int limit) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return peer_ == peer && active_ && !closing_ && (inFlight_ || !requests_.empty());
+    if (peer_ != peer || !active_ || closing_) return 0;
+    if (inFlight_ || !requests_.empty()) return limit;
+    const auto idle = GetTickCount64() - commandEndedAt_;
+    return idle < static_cast<ULONGLONG>(limit) ? limit - static_cast<int>(idle) : 0;
 }
 ULONGLONG WorkOwner::Expiry() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -458,7 +461,7 @@ void WorkOwner::Worker() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (response && !delivered) outcomeUnknown_ = true;
-            inFlight_ = false;
+            inFlight_ = false; commandEndedAt_ = GetTickCount64();
             if (final) { closing_ = true; if (peer_) peer_->Cancel(); }
         }
         if (notify_) notify_();

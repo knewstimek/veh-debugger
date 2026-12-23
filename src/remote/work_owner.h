@@ -36,7 +36,9 @@ public:
     ULONGLONG Expiry() const;
     bool Closing() const;
     bool CleanupReady() const;
-    bool HasPendingWork(const std::shared_ptr<Channel>&) const;
+    // Milliseconds this peer may still stay silent. A command owes no input while
+    // it runs, and the frontend's next heartbeat counts from the command's end.
+    int IdleRemaining(const std::shared_ptr<Channel>&, int limit) const;
     void Stop();
     void Notify(std::function<void()> notify);
 private:
@@ -66,7 +68,7 @@ private:
     uint64_t epoch_ = 0;
     bool active_ = false, inFlight_ = false, closing_ = false, stopped_ = false;
     bool outcomeUnknown_ = false, releaseTarget_ = false, ending_ = false, published_ = false;
-    ULONGLONG disconnectedAt_ = 0;
+    ULONGLONG disconnectedAt_ = 0, commandEndedAt_ = 0;
     std::function<void()> notify_;
     std::string id_, backendName_, scope_, requestId_;
     const char* startupStage_ = "validation";

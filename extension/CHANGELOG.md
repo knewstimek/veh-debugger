@@ -22,6 +22,12 @@
 
 - A `veh_trace_callers` reply with `mode=detailed` whose records went to a file says so in `note`. `nextCursor` was already past those records, so a reader that did not look at `output_file` skipped them.
 
+- `veh-remote-runner` no longer drops the connection right after a command that ran about as long as its idle limit (15 seconds by default). The limit now counts from the end of the command, because the frontend sends no heartbeat while a command runs.
+
+- When a backend does not confirm its cleanup, the `veh_detach` message says that the target, or its VM, may still be paused. `backendCleanupConfirmed` is `false` there, as before.
+
+- `attachTimeoutMs` or `attachPollIntervalMs` without `processName` on a backend attach is refused by naming those options. The error spoke of process-name attach, which the caller had not asked for.
+
 - The `veh_attach` description says that an attached target stops at its own faults, such as an access violation, until `veh_continue`. `ignore_exceptions` of `veh_continue` names the codes to pass on without stopping.
 
 ## 1.3.1 - 2026-12-05

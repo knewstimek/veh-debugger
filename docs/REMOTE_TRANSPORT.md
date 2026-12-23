@@ -84,7 +84,8 @@ Frontend `veh-backends.json` (or the file selected by `VEH_BACKENDS`):
 
 Optional `heartbeat_ms` (100-60000, default 10000) is the frontend heartbeat
 interval. It is sent in OpenWork; the runner drops a connection idle for 1.5
-intervals outside a synchronous command, and the frontend after 3 silent intervals.
+intervals outside a synchronous command, counted from the last input or the end of
+the last command, and the frontend after 3 silent intervals.
 
 For the bridge use `target_scope: "guest"` and `remote.backend: "vm-guest"`.
 A VM-wide entry instead uses `target_scope: "vm"` in both profiles; attach without
