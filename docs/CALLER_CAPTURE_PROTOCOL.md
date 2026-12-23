@@ -1,10 +1,12 @@
-# Detailed caller capture, version 1
+# Detailed caller capture, versions 1 and 2
 
 This is the agreed additive frontend/backend contract. Canonical packed
 little-endian definitions and size assertions are in
 `src/common/caller_capture_protocol.h`. Existing TraceCallers (0x0050),
 SystemEvent, and Instrumentation v1 remain unchanged. This protocol captures
 raw facts; it does not promise a complete call stack or interpret argument types.
+The sections up to "Verification boundary" are version 1; "Version 2" at the end
+states only what differs.
 
 ## Discovery and commands
 
@@ -143,6 +145,7 @@ Existing calls keep their behavior. New selector:
 Start options: address; stack_bytes (default min(256,limit)); buffer_records
 (default min(4096,limit)); buffer_bytes (default min(4 MiB,limit));
 duration_ms (default5000); max_hits (exact decimal string, default"1000");
+scope ("process" default, "kernel") and max_page_passes (default0), version 2 only;
 filters=[{register,mask:"0x...",equals:"0x..."}].
 Status defaults without starting. Stop/read/export require trace_id string.
 Read accepts cursor string, max0..256 (default0 summary), and optional
@@ -170,3 +173,57 @@ provider's hit-time consistency, timing impact, SMP admission or remap coverage.
 Backend acceptance must test actual x64/WoW64 entries, partial/unreadable stacks,
 filters, simultaneous CPUs reaching a hit limit, byte/record exhaustion,
 detach cleanup, and old frontend interoperability before declaring live support.
+
+## Version 2
+
+The same four commands with version=2 in the request and the layouts in
+`callercapture::v2`. Version 1 is unchanged and a backend may serve both: the
+frontend queries version 2 and, only if that query is refused, version 1. The
+two never mix: a version 1 request does not see a version 2 capture.
+
+| Command | Request bytes | Successful response |
+|---|---:|---|
+| QueryCallerCapture | 4 | v2::QueryResponse: 344 |
+| StartCallerCapture | 248 | v2::Response: 368 |
+| StopCallerCapture | 16 | v2::Response: 368 |
+| ReadCallerCapture | 32 | 368 + payloadBytes, at most maxBytes |
+
+What differs from version 1:
+
+- Several captures. Up to maxCaptures (at most 16) are retained per connection;
+  Query lists their IDs in traceIds, oldest first, zero past captureCount. Each
+  is started, read and stopped on its own. When the set is full, Start drops the
+  oldest stopped capture; with all of them active it returns LimitReached.
+- scope. Process is version 1's rule: a user-mode entry in the attached process
+  only. Kernel (feature KernelScope) takes an address in the upper half and
+  records its kernel-mode entries from every process and system thread. The
+  scope must match the address half; neither is ever broadened to the other.
+- maxPagePasses (feature PageLimit; zero: none). A provider that monitors the
+  entry's 4 KiB page pays for every instruction executed on that page. After
+  this many the capture ends with PagePasses; the target keeps running and the
+  other captures stay. Response.pagePasses is the current count.
+- durationMs is 0..86400000. A duration ends the capture and its cost when it
+  elapses, without another hit or command.
+- Read returns records while the capture is active. The retained prefix never
+  changes, so a cursor stays valid; counters may grow between pages. Export
+  still needs a stopped capture.
+- The thread of each hit (feature ThreadIdentity), read at the hit. With flag
+  ThreadValid, pid, tid and threadObject are the running thread's; for kernel
+  scope they may be the idle thread's zeros. Without it all three are zero and
+  JSON has null. In a process-scope record a valid pid is the target's. A thread
+  is never looked up after the hit, when it may have ended.
+- pageTable is the hit's page-table root (CR3 on x86). Flag KernelMode is set
+  exactly for kernel-scope records, whose addressBits is 64.
+- startTimestamp and startUtcNs name one instant on the hit clock and in Unix
+  time. With clock MonotonicNs a hit's time is
+  startUtcNs + (timestamp - startTimestamp).
+- Overflow is set only for stopReason Buffer. A hit lost elsewhere, in a full
+  per-CPU ring for example, adds to lostRecords and sets Incomplete while the
+  capture goes on. sequence counts retained records without gaps.
+
+Additional stop reasons: PagePasses (7), PageLost (8: the provider had to let the
+page go and later entries were not recorded; Incomplete is set), TargetExited (9).
+Version 1 replies never carry them.
+
+A version 1 provider that looks threads up later reports tid=0 for a thread that
+had ended. The frontend shows that as null and keeps the record.

@@ -33,7 +33,7 @@ json McpServer::ToolTraceCallers(const json& args) {
     if (mode == "detour") return ToolInstrumentation(args, InstrumentationKind::DetourCalls);
     if (mode != "standard") return {{"error", "mode must be standard, detour or detailed"}};
     for (const auto* key : {"operation", "trace_id", "cursor", "max", "buffer_records",
-        "data_policy", "transaction_policy", "include_ip", "stack_bytes", "max_hits", "buffer_bytes", "filters", "output_file"})
+        "data_policy", "transaction_policy", "include_ip", "stack_bytes", "max_hits", "buffer_bytes", "filters", "output_file", "scope", "max_page_passes"})
         if (args.contains(key)) return {{"error", std::string(key) + " is not a standard-mode option"}};
 	if (!session_.IsAttached()) return {{"error", NotAttachedMessage()}};
 

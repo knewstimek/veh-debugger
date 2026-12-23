@@ -10,11 +10,15 @@
 
 - The attach response's `backend.unsupported` names each tool below the OS that a hypervisor backend does not serve in the current `target_scope`: `processes`, `kernel_modules`, `system_memory`, `translate`, `address_space`, `hidden_hook`, `events`, `transparency`, `msr`, `cpuid`, `port_io`, `idt`, `apic` and `pci`. Before, such a tool was refused although the list did not mention it. The VEH DLL still reports the single name `system_inspection`.
 
+- `veh_trace_callers` with `mode=detailed` records kernel function entries (`scope=kernel`) from every process and system thread, on backends that support version 2 of the capture protocol. There it also keeps several captures at once, reads records while a capture runs, reports the thread and page table of each hit, runs for up to 24 hours and can stop on a page-pass limit (`max_page_passes`). Older backends keep the previous limits and refuse the new options.
+
 ### Fixed
 
 - A system tool refused in a hypervisor backend session no longer says to attach with a hypervisor backend. The error names the connected backend and its scope, and in VM scope says how to attach to a guest process instead.
 
 - `veh_hidden_hook` and `veh_event` refusals name the arguments the backend judged. When `pid` was omitted they also give the attached PID to pass, because `pid` 0 selects the kernel or any process. The tool descriptions state this and that support depends on the backend and its scope.
+
+- `veh_trace_callers` with `mode=detailed` no longer rejects a whole page or export because the thread of one record had already ended. Its `tid` is `null`.
 
 ## 1.3.1 - 2026-12-05
 

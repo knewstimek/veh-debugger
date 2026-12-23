@@ -4,18 +4,109 @@
 #include <algorithm>
 namespace callerfixture {
 namespace cc=veh::callercapture;
+// Version 2 only: several captures, kernel scope, reads while active.
+class CaptureV2 {
+    static constexpr uint32_t kCaptures=3;
+    struct Entry {uint64_t id;cc::v2::StartRequest config;cc::StopReason reason;};
+    std::wstring mode;
+    std::vector<Entry> entries;
+    uint64_t nextId=9007199254740993ULL;
+    template<class T> static bool take(const std::vector<unsigned char>& bytes,T& out) {
+        if(bytes.size()!=sizeof(out))return false;
+        std::memcpy(&out,bytes.data(),sizeof(out));return true;
+    }
+    bool query(HANDLE pipe,uint32_t command) {
+        cc::v2::QueryResponse q{};q.status=veh::IpcStatus::Ok;q.version=cc::v2::kVersion;
+        q.features=cc::v2::kFeatures;q.maxStackBytes=4096;q.maxRecords=65536;q.maxBufferBytes=cc::kMaxBufferBytes;
+        q.maxPageBytes=65536;q.maxFilters=8;q.clock=cc::Clock::MonotonicNs;q.clockFrequency=1000000000;
+        q.maxCaptures=kCaptures;
+        for(const auto& e:entries)q.traceIds[q.captureCount++]=e.id;
+        if(mode==L"cc2-no-kernel")q.features&=~(cc::v2::KernelScope|cc::v2::PageLimit);
+        if(mode==L"cc2-bad-ids")++q.captureCount;
+        strcpy_s(q.provider,"synthetic-entry");strcpy_s(q.reason,"host fixture only");
+        return send(pipe,command,&q,sizeof(q));
+    }
+public:
+    explicit CaptureV2(const std::wstring& value):mode(value){}
+    bool handle(HANDLE pipe,uint32_t command,const std::vector<unsigned char>& bytes) {
+        const auto op=static_cast<veh::IpcCommand>(command);
+        uint32_t version=0;if(bytes.size()>=4)std::memcpy(&version,bytes.data(),4);
+        if(version!=cc::v2::kVersion)return reply(pipe,command,veh::IpcStatus::Unsupported);
+        if(op==veh::IpcCommand::QueryCallerCapture)return query(pipe,command);
+        uint64_t trace=0,cursor=0;uint32_t maximum=0,maxBytes=65536;
+        if(op==veh::IpcCommand::StartCallerCapture) {
+            cc::v2::StartRequest r{};
+            if(!take(bytes,r))return reply(pipe,command,veh::IpcStatus::InvalidArgs);
+            if(entries.size()==kCaptures) {
+                const auto stopped=std::find_if(entries.begin(),entries.end(),[](const Entry& e){return e.reason!=cc::StopReason::Active;});
+                if(stopped==entries.end())return reply(pipe,command,veh::IpcStatus::LimitReached);
+                entries.erase(stopped);
+            }
+            trace=++nextId;entries.push_back({trace,r,cc::StopReason::Active});
+        } else if(op==veh::IpcCommand::StopCallerCapture) {
+            cc::StopRequest r{};
+            if(!take(bytes,r))return reply(pipe,command,veh::IpcStatus::InvalidArgs);
+            trace=r.traceId;
+        } else {
+            cc::ReadRequest r{};
+            if(!take(bytes,r))return reply(pipe,command,veh::IpcStatus::InvalidArgs);
+            trace=r.traceId;cursor=r.cursor;maximum=r.maxRecords;maxBytes=r.maxBytes;
+        }
+        const auto entry=std::find_if(entries.begin(),entries.end(),[&](const Entry& e){return e.id==trace;});
+        if(entry==entries.end())return reply(pipe,command,veh::IpcStatus::NotFound);
+        if(op==veh::IpcCommand::StopCallerCapture&&entry->reason==cc::StopReason::Active)
+            entry->reason=mode==L"cc2-page-passes"||mode==L"cc2-bad-reason"?cc::StopReason::PagePasses:
+                mode==L"cc2-page-lost"?cc::StopReason::PageLost:mode==L"cc2-exited"?cc::StopReason::TargetExited:cc::StopReason::User;
+        const bool kernel=entry->config.scope==cc::v2::Scope::Kernel;
+        cc::v2::Response h{};h.status=veh::IpcStatus::Ok;h.version=cc::v2::kVersion;h.traceId=trace;h.config=entry->config;
+        h.stopReason=entry->reason;h.flags=entry->reason==cc::StopReason::Active?cc::Active:0;
+        if(entry->reason==cc::StopReason::PageLost)h.flags|=cc::Incomplete;
+        h.totalRecords=h.matchedHits=3;h.pagePasses=mode==L"cc2-page-passes"?entry->config.maxPagePasses:5000;
+        h.clock=cc::Clock::MonotonicNs;h.clockFrequency=1000000000;h.startTimestamp=9007199254741000ULL;h.startUtcNs=1790000000000000001ULL;
+        if(cursor>h.totalRecords)return reply(pipe,command,veh::IpcStatus::InvalidArgs);
+        h.cursor=cursor;
+        std::vector<unsigned char> payload;
+        while(h.count<maximum&&cursor+h.count<h.totalRecords) {
+            cc::v2::Record r{};r.sequence=cursor+h.count+1;r.timestamp=h.startTimestamp+r.sequence;
+            r.flags=cc::CallerValid|cc::TimestampValid|(kernel&&mode!=L"cc2-bad-mode"?cc::v2::KernelMode:0u);
+            // 1: a known thread, 2: an unknown one, 3: the idle thread (kernel only).
+            if(r.sequence!=2) {
+                r.flags|=cc::v2::ThreadValid;r.threadObject=0xFFFFA00000001080ULL;
+                r.pid=!kernel?424242:r.sequence==1?4:0;r.tid=!kernel?77:r.sequence==1?8:0;
+                if(mode==L"cc2-bad-pid")r.pid=5;
+            }
+            r.pageTable=0x1AD000;r.cpu=1;r.addressBits=64;r.validRegisters=cc::kRegisterMask;
+            r.functionAddress=entry->config.address;r.callerAddress=kernel?0xFFFFF80000002000ULL:0x2000;
+            r.registers[cc::Rip]=r.functionAddress;r.registers[cc::Rsp]=kernel?0xFFFFA00000003000ULL:0x3000;
+            r.stackRequested=r.stackCaptured=entry->config.stackBytes;
+            r.stackStatus=r.stackRequested?cc::StackStatus::Complete:cc::StackStatus::NotRequested;
+            r.recordBytes=sizeof(r)+r.stackCaptured;
+            if(sizeof(h)+payload.size()+r.recordBytes>maxBytes)break;
+            const auto* head=reinterpret_cast<const unsigned char*>(&r);
+            payload.insert(payload.end(),head,head+sizeof(r));payload.resize(payload.size()+r.stackCaptured,0x5A);
+            ++h.count;
+        }
+        h.nextCursor=cursor+h.count;h.payloadBytes=static_cast<uint32_t>(payload.size());
+        std::vector<unsigned char> result(sizeof(h));std::memcpy(result.data(),&h,sizeof(h));
+        result.insert(result.end(),payload.begin(),payload.end());
+        return send(pipe,command,result.data(),static_cast<uint32_t>(result.size()));
+    }
+};
 class Capture {
     std::wstring mode;
+    CaptureV2 v2;
     bool active=false;
     uint64_t id=0, nextId=9007199254740993ULL;
     cc::StartRequest config{};
 public:
-    explicit Capture(const std::wstring& value):mode(value){}
-    bool enabled()const{return mode.rfind(L"cc-",0)==0||mode==L"ops-action-callers";}
+    explicit Capture(const std::wstring& value):mode(value),v2(value){}
+    bool version2()const{return mode.rfind(L"cc2-",0)==0;}
+    bool enabled()const{return version2()||mode.rfind(L"cc-",0)==0||mode==L"ops-action-callers";}
     bool handles(veh::IpcCommand op)const {
         return enabled()&&op>=veh::IpcCommand::QueryCallerCapture&&op<=veh::IpcCommand::ReadCallerCapture;
     }
     bool handle(HANDLE pipe,uint32_t command,const std::vector<unsigned char>& bytes) {
+        if(version2())return v2.handle(pipe,command,bytes);
         const auto op=static_cast<veh::IpcCommand>(command);
         if(op==veh::IpcCommand::QueryCallerCapture) {
             cc::QueryRequest request{};
@@ -80,7 +171,7 @@ public:
         while(h.count<maximum&&cursor+h.count<h.totalRecords) {
             cc::Record r{};r.flags=cc::CallerValid|cc::TimestampValid;
             r.sequence=cursor+h.count+1;r.timestamp=9007199254741000ULL+r.sequence;
-            r.pid=424242;r.tid=77;r.cpu=static_cast<uint32_t>(r.sequence%2);
+            r.pid=424242;r.tid=mode==L"cc-exited-thread"&&r.sequence==2?0:77;r.cpu=static_cast<uint32_t>(r.sequence%2);
             r.addressBits=mode==L"cc-x86"?32:64;r.validRegisters=cc::kRegisterMask;
             r.functionAddress=config.address;r.callerAddress=0x2000;
             r.registers[cc::Rip]=config.address;r.registers[cc::Rsp]=0x3000;

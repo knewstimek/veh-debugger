@@ -40,9 +40,96 @@ def artifact(value, owned):
     return data
 
 
+KERNEL = "0xFFFFF80012345678"
+
+
+def run_version2(client, directory, owned):
+    """Several captures, kernel scope, unknown threads and reads while active."""
+    attach(client, "cc2-ok")
+    status = good(call(client))
+    assert status["protocol_version"] == 2 and status["available"] and status["maxCaptures"] == 3, status
+    assert status["kernelScope"] and status["trace_ids"] == [] and status["trace_id"] is None
+    assert status["maxDurationMs"] == 86400000
+    kernel = good(call(client, "start", address=KERNEL, scope="kernel", max_page_passes=100000,
+                       duration_ms=2400000, max_hits="0", stack_bytes=4096))
+    assert kernel["config"]["scope"] == "kernel" and kernel["config"]["max_page_passes"] == 100000
+    assert kernel["config"]["duration_ms"] == 2400000 and kernel["pagePasses"] == "5000"
+    user = good(call(client, "start", batch=True, address="0x1000", stack_bytes=0))
+    assert user["config"]["scope"] == "process" and user["trace_id"] != kernel["trace_id"]
+    assert good(call(client))["trace_ids"] == [kernel["trace_id"], user["trace_id"]]
+    # Records of an active capture, each with its thread or null for an unknown one.
+    page = good(call(client, "read", trace_id=kernel["trace_id"], max=2))
+    assert page["active"] and page["nextCursor"] == "2" and page["hasMore"]
+    known, unknown = page["records"]
+    assert known["execution_mode"] == "kernel" and (known["pid"], known["tid"]) == (4, 8)
+    assert known["threadObject"].lower() == "0xffffa00000001080" and int(known["cr3"], 16) == 0x1AD000
+    assert known["stack"]["capturedBytes"] == 4096
+    assert (unknown["pid"], unknown["tid"], unknown["threadObject"]) == (None, None, None)
+    assert page["start"] == {"timestamp": "9007199254741000", "utc_ns": "1790000000000000001"}
+    idle = good(call(client, "read", trace_id=kernel["trace_id"], cursor="2", max=2))["records"][0]
+    assert (idle["pid"], idle["tid"]) == (0, 0)
+    records = good(call(client, "read", trace_id=user["trace_id"], max=3))["records"]
+    assert [(r["pid"], r["tid"]) for r in records] == [(424242, 77), (424242, None), (424242, 77)]
+    assert "error" in call(client, "export", trace_id=kernel["trace_id"])  # active
+    # Stopping one leaves the other; a full set gives up its stopped one only.
+    good(call(client, "stop", trace_id=user["trace_id"]))
+    assert good(call(client, "read", trace_id=kernel["trace_id"]))["active"]
+    third = good(call(client, "start", address="0x1000"))["trace_id"]
+    fourth = good(call(client, "start", address="0x1000"))["trace_id"]
+    assert good(call(client))["trace_ids"] == [kernel["trace_id"], third, fourth]
+    assert "error" in call(client, "start", address="0x1000")
+    assert "error" in call(client, "read", trace_id=user["trace_id"])
+    good(call(client, "stop", trace_id=kernel["trace_id"]))
+    exported = good(call(client, "export", trace_id=kernel["trace_id"],
+                         output_file={"path": str(directory / "kernel.jsonl"), "format": "jsonl"}))
+    lines = [json.loads(line) for line in artifact(exported, owned).splitlines()]
+    assert len(lines) == 4 and lines[2]["value"]["tid"] is None
+
+    attach(client, "cc2-ok")
+    for invalid in ({"address": KERNEL}, {"address": "0x1000", "scope": "kernel"},
+                    {"address": KERNEL, "scope": "system"}, {"address": KERNEL, "scope": 1},
+                    {"address": "0x1000", "max_page_passes": -1}, {"address": "0x1000", "max_page_passes": 2**32},
+                    {"address": "0x1000", "duration_ms": 86400001}):
+        assert "error" in call(client, "start", **invalid), invalid
+    assert good(call(client))["trace_ids"] == []
+    attach(client, "cc2-no-kernel")
+    assert not good(call(client))["kernelScope"]
+    assert "error" in call(client, "start", address=KERNEL, scope="kernel")
+    assert "error" in call(client, "start", address="0x1000", max_page_passes=5)
+    attach(client, "cc2-bad-ids")
+    assert "error" in call(client)
+    for mode, reason in (("cc2-page-passes", "page_passes"), ("cc2-page-lost", "page_lost"),
+                         ("cc2-exited", "target_exited"), ("cc2-bad-reason", None)):
+        attach(client, mode)
+        limit = 0 if reason is None else 7
+        trace = good(call(client, "start", address=KERNEL, scope="kernel", max_page_passes=limit))["trace_id"]
+        stopped = call(client, "stop", trace_id=trace)
+        if reason is None:
+            assert "error" in stopped, stopped
+            continue
+        assert good(stopped)["stop_reason"] == reason, stopped
+        assert stopped["incomplete"] == (reason == "page_lost")
+    for mode, start in (("cc2-bad-mode", {"address": KERNEL, "scope": "kernel"}), ("cc2-bad-pid", {"address": "0x1000"})):
+        attach(client, mode)
+        trace = good(call(client, "start", **start))["trace_id"]
+        assert "error" in call(client, "read", trace_id=trace, max=1), mode
+
+
 def run(directory, owned):
     with OwnedMcpClient() as client:
         client.initialize()
+        run_version2(client, directory, owned)
+        # A version 1 backend: its limits stay, and what it cannot do is refused.
+        attach(client)
+        assert good(call(client))["protocol_version"] == 1
+        for unsupported in ({"address": KERNEL, "scope": "kernel"}, {"address": "0x1000", "max_page_passes": 1},
+                            {"address": "0x1000", "duration_ms": 60001}):
+            assert "error" in call(client, "start", **unsupported), unsupported
+        attach(client, "cc-exited-thread")
+        trace = good(call(client, "start", address="0x1000"))["trace_id"]
+        good(call(client, "stop", trace_id=trace))
+        records = good(call(client, "read", trace_id=trace, max=3))["records"]
+        assert [(r["pid"], r["tid"]) for r in records] == [(424242, 77), (424242, None), (424242, 77)]
         for mode in ("cc-ok", "cc-x86"):
             for batch in (False, True):
                 attach(client, mode)
@@ -184,6 +271,9 @@ def run(directory, owned):
         assert "error" in call(client, "start", address="0x1000")
 
         # Detail-only options must not silently disappear in older modes.
+        assert "error" in client.tool("veh_trace_callers", {"address": "0x1000", "scope": "kernel"})
+        assert "error" in client.tool("veh_trace_callers", {"mode": "detour", "operation": "start",
+            "address": "0x1000", "max_page_passes": 1})
         assert "error" in client.tool("veh_trace_callers", {"address": "0x1000", "stack_bytes": 32})
         assert "error" in client.tool("veh_trace_callers", {"mode": "detour", "operation": "start",
             "address": "0x1000", "stack_bytes": 32})
@@ -206,7 +296,7 @@ def run(directory, owned):
         page = good(call(client, "read", trace_id="9007199254740994", max=2))
         assert len(page["records"]) == 2
 
-    print("PASS detailed caller raw snapshots, exact IDs/clocks, bounds and malformed peers, immutable export, legacy compatibility and direct/batch/action parity")
+    print("PASS detailed caller versions 1 and 2, raw snapshots, exact IDs/clocks, bounds and malformed peers, immutable export, legacy compatibility and direct/batch/action parity")
 
 
 if __name__ == "__main__":

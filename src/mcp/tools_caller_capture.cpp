@@ -12,6 +12,7 @@
 namespace veh {
 namespace {
 namespace cc = callercapture;
+namespace v2 = callercapture::v2;
 constexpr const char* kRegisters[] = {"rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp",
     "r8","r9","r10","r11","r12","r13","r14","r15","rip","rflags"};
 bool U32(const json& a, const char* key, uint32_t fallback, uint32_t limit, uint32_t& out) {
@@ -38,11 +39,81 @@ bool Hex(const json& v,uint64_t& out) {
 template<size_t N> std::string Text(const char (&v)[N]) {
     return {v,std::find(v,v+N,'\0')};
 }
-bool ConfigValid(const cc::StartRequest& c) {
-    if(c.version!=cc::kVersion || !c.address || c.stackBytes>cc::kMaxStackBytes ||
+// Everything below works on the version 2 layout; what one version differs in
+// on the wire is here. A version 1 reply is upgraded once, on arrival.
+struct Wire {
+    uint32_t version;
+    size_t response,record;
+    uint32_t maxDurationMs;
+};
+constexpr Wire kWire1{cc::kVersion,sizeof(cc::Response),sizeof(cc::Record),cc::kMaxDurationMs};
+constexpr Wire kWire2{v2::kVersion,sizeof(v2::Response),sizeof(v2::Record),v2::kMaxDurationMs};
+v2::StartRequest Upgrade(const cc::StartRequest& c) {
+    v2::StartRequest o{};o.version=c.version==cc::kVersion?v2::kVersion:0;
+    o.stackBytes=c.stackBytes;o.bufferRecords=c.bufferRecords;o.bufferBytes=c.bufferBytes;
+    o.durationMs=c.durationMs;o.filterCount=c.filterCount;o.address=c.address;o.maxHits=c.maxHits;
+    o.dataPolicy=c.dataPolicy;o.transactionPolicy=c.transactionPolicy;
+    std::copy(std::begin(c.filters),std::end(c.filters),std::begin(o.filters));
+    return o;
+}
+cc::StartRequest Downgrade(const v2::StartRequest& c) {
+    cc::StartRequest o{};o.version=cc::kVersion;
+    o.stackBytes=c.stackBytes;o.bufferRecords=c.bufferRecords;o.bufferBytes=c.bufferBytes;
+    o.durationMs=c.durationMs;o.filterCount=c.filterCount;o.address=c.address;o.maxHits=c.maxHits;
+    o.dataPolicy=c.dataPolicy;o.transactionPolicy=c.transactionPolicy;
+    std::copy(std::begin(c.filters),std::end(c.filters),std::begin(o.filters));
+    return o;
+}
+v2::QueryResponse Upgrade(const cc::QueryResponse& q) {
+    v2::QueryResponse o{};o.status=q.status;o.version=q.version==cc::kVersion?v2::kVersion:0;
+    o.features=q.features;o.maxStackBytes=q.maxStackBytes;o.maxRecords=q.maxRecords;o.maxBufferBytes=q.maxBufferBytes;
+    o.maxPageBytes=q.maxPageBytes;o.maxFilters=q.maxFilters;o.clock=q.clock;o.reserved=q.reserved;
+    o.maxCaptures=1;o.captureCount=q.currentTraceId?1:0;o.traceIds[0]=q.currentTraceId;o.clockFrequency=q.clockFrequency;
+    std::memcpy(o.provider,q.provider,sizeof(o.provider));std::memcpy(o.reason,q.reason,sizeof(o.reason));
+    return o;
+}
+// A reply with its records. False: not a well-formed version 1 reply. The
+// thread of a record is known unless its TID is 0 (a thread that had ended
+// when the provider looked it up).
+bool Upgrade(std::vector<uint8_t>& bytes) {
+    cc::Response h{};
+    if(bytes.size()<sizeof(h))return false;
+    std::memcpy(&h,bytes.data(),sizeof(h));
+    if(h.version!=cc::kVersion||h.payloadBytes!=bytes.size()-sizeof(h)||h.stopReason>cc::StopReason::Error)return false;
+    v2::Response o{};o.status=h.status;o.version=v2::kVersion;o.flags=h.flags;o.stopReason=h.stopReason;o.traceId=h.traceId;
+    o.config=Upgrade(h.config);o.cursor=h.cursor;o.nextCursor=h.nextCursor;o.totalRecords=h.totalRecords;
+    o.matchedHits=h.matchedHits;o.filteredHits=h.filteredHits;o.lostRecords=h.lostRecords;o.count=h.count;
+    o.clock=h.clock;o.reserved=h.reserved;o.clockFrequency=h.clockFrequency;
+    std::vector<uint8_t> out(sizeof(o));
+    for(size_t at=sizeof(h);at<bytes.size();) {
+        cc::Record r{};
+        if(bytes.size()-at<sizeof(r))return false;
+        std::memcpy(&r,bytes.data()+at,sizeof(r));
+        if(r.stackCaptured>cc::kMaxStackBytes||r.recordBytes!=sizeof(r)+r.stackCaptured||
+            r.recordBytes>bytes.size()-at||(r.flags&~3u))return false;
+        v2::Record n{};n.recordBytes=static_cast<uint32_t>(sizeof(n)+r.stackCaptured);
+        n.flags=r.flags|(r.tid?v2::ThreadValid:0u);n.sequence=r.sequence;n.timestamp=r.timestamp;
+        n.pid=r.pid;n.tid=r.tid;n.cpu=r.cpu;n.addressBits=r.addressBits;n.validRegisters=r.validRegisters;
+        n.stackStatus=r.stackStatus;n.stackRequested=r.stackRequested;n.stackCaptured=r.stackCaptured;
+        n.functionAddress=r.functionAddress;n.callerAddress=r.callerAddress;
+        std::copy(std::begin(r.registers),std::end(r.registers),std::begin(n.registers));
+        const auto* head=reinterpret_cast<const uint8_t*>(&n);
+        out.insert(out.end(),head,head+sizeof(n));
+        out.insert(out.end(),bytes.begin()+at+sizeof(r),bytes.begin()+at+r.recordBytes);
+        at+=r.recordBytes;
+    }
+    o.payloadBytes=static_cast<uint32_t>(out.size()-sizeof(o));
+    std::memcpy(out.data(),&o,sizeof(o));
+    bytes=std::move(out);
+    return true;
+}
+bool ConfigValid(const v2::StartRequest& c,const Wire& wire) {
+    const bool kernel=c.scope==v2::Scope::Kernel;
+    if(c.version!=v2::kVersion || !c.address || c.stackBytes>cc::kMaxStackBytes ||
+        (!kernel&&c.scope!=v2::Scope::Process) || kernel!=(c.address>=v2::kKernelHalf) ||
         !c.bufferRecords||c.bufferRecords>cc::kMaxRecords || c.bufferBytes>cc::kMaxBufferBytes ||
-        c.bufferBytes<sizeof(cc::Record)+c.stackBytes || c.filterCount>cc::kMaxFilters ||
-        c.durationMs>cc::kMaxDurationMs||(!c.durationMs&&!c.maxHits) ||
+        c.bufferBytes<wire.record+c.stackBytes || c.filterCount>cc::kMaxFilters ||
+        c.durationMs>wire.maxDurationMs||(!c.durationMs&&!c.maxHits) ||
         c.dataPolicy!=InstrumentationDataPolicy::Original||
         c.transactionPolicy!=InstrumentationTransactionPolicy::Omit)return false;
     for(uint32_t i=0;i<cc::kMaxFilters;++i) {
@@ -61,6 +132,9 @@ const char* StopName(cc::StopReason r) {
     case cc::StopReason::Duration:return "duration";
     case cc::StopReason::Buffer:return "buffer";
     case cc::StopReason::Detached:return "detached";
+    case cc::StopReason::PagePasses:return "page_passes";
+    case cc::StopReason::PageLost:return "page_lost";
+    case cc::StopReason::TargetExited:return "target_exited";
     default:return "error";
     }
 }
@@ -87,7 +161,8 @@ json McpServer::ToolCallerCapture(const json& args) {
     for(const auto& [key,value]:args.items()) {
         const bool common=key=="mode"||key=="operation";
         const bool start=operation=="start"&&(key=="address"||key=="stack_bytes"||key=="max_hits"||
-            key=="duration_ms"||key=="buffer_records"||key=="buffer_bytes"||key=="filters");
+            key=="duration_ms"||key=="buffer_records"||key=="buffer_bytes"||key=="filters"||
+            key=="scope"||key=="max_page_passes");
         const bool id=(operation=="read"||operation=="stop"||operation=="export")&&key=="trace_id";
         const bool page=operation=="read"&&(key=="cursor"||key=="max");
         const bool file=(operation=="read"||operation=="export")&&key=="output_file";
@@ -132,17 +207,30 @@ json McpServer::ToolCallerCapture(const json& args) {
     };
     if(!supports(IpcCommand::QueryCallerCapture)) {
         if(operation=="status")return {{"mode","detailed"},{"protocolSupported",false},{"available",false},
-            {"reason","Backend does not advertise detailed caller capture v1"}};
-        return {{"error","Backend does not advertise detailed caller capture v1"},{"available",false}};
+            {"reason","Backend does not advertise detailed caller capture"}};
+        return {{"error","Backend does not advertise detailed caller capture"},{"available",false}};
     }
-    const cc::QueryRequest request{cc::kVersion};
+    // Version 2 first; a backend that refuses it is asked for version 1.
+    Wire wire=kWire2;
+    cc::QueryRequest request{v2::kVersion};
     std::vector<uint8_t> bytes;
     json error;
-    if(!exchange(IpcCommand::QueryCallerCapture,&request,sizeof(request),bytes,error))return error;
-    cc::QueryResponse q{};
-    if(bytes.size()!=sizeof(q))return {{"error","Malformed caller capture capability receipt"}};
-    std::memcpy(&q,bytes.data(),sizeof(q));
-    if(q.version!=cc::kVersion||q.reserved||(q.features&~cc::kFeatures)||
+    v2::QueryResponse q{};
+    if(exchange(IpcCommand::QueryCallerCapture,&request,sizeof(request),bytes,error)) {
+        if(bytes.size()!=sizeof(q))return {{"error","Malformed caller capture capability receipt"}};
+        std::memcpy(&q,bytes.data(),sizeof(q));
+    } else {
+        if(!error.contains("backendStatus"))return error;
+        wire=kWire1;request.version=cc::kVersion;
+        if(!exchange(IpcCommand::QueryCallerCapture,&request,sizeof(request),bytes,error))return error;
+        cc::QueryResponse old{};
+        if(bytes.size()!=sizeof(old))return {{"error","Malformed caller capture capability receipt"}};
+        std::memcpy(&old,bytes.data(),sizeof(old));
+        q=Upgrade(old);
+    }
+    bool idsValid=q.maxCaptures<=v2::kMaxCaptures&&q.captureCount<=q.maxCaptures;
+    for(uint32_t i=0;i<v2::kMaxCaptures;++i)idsValid=idsValid&&(i<q.captureCount)==(q.traceIds[i]!=0);
+    if(q.version!=v2::kVersion||q.reserved||!idsValid||(q.features&~(wire.version==cc::kVersion?cc::kFeatures:v2::kFeatures))||
         q.maxStackBytes>cc::kMaxStackBytes||q.maxRecords>cc::kMaxRecords||q.maxBufferBytes>cc::kMaxBufferBytes||
         q.maxPageBytes>cc::kMaxPageBytes||q.maxFilters>cc::kMaxFilters||static_cast<uint32_t>(q.clock)>2||
         (!(q.features&cc::Stack)&&q.maxStackBytes)||(!(q.features&cc::Filters)&&q.maxFilters)||
@@ -155,34 +243,48 @@ json McpServer::ToolCallerCapture(const json& args) {
     const bool targetSupported=(targetBits==32||targetBits==64)&&
         (contextWidths?bool(q.features&(cc::X86|cc::X64)):
          targetBits==32?bool(q.features&cc::X86):bool(q.features&cc::X64));
-    const bool available=targetSupported&&(q.features&cc::Available)&&(q.features&cc::Registers)&&
-        q.maxRecords&&q.maxBufferBytes>=sizeof(cc::Record)&&q.maxPageBytes>=sizeof(cc::Response)+sizeof(cc::Record)+q.maxStackBytes&&
+    const bool available=targetSupported&&(q.features&cc::Available)&&(q.features&cc::Registers)&&q.maxCaptures&&
+        q.maxRecords&&q.maxBufferBytes>=wire.record&&q.maxPageBytes>=wire.response+wire.record+q.maxStackBytes&&
         supports(IpcCommand::StartCallerCapture)&&supports(IpcCommand::StopCallerCapture)&&supports(IpcCommand::ReadCallerCapture);
-    if(operation=="status")return {{"mode","detailed"},{"protocol_version",cc::kVersion},{"protocolSupported",true},{"available",available},
+    json retained=json::array();
+    for(uint32_t i=0;i<q.captureCount;++i)retained.push_back(std::to_string(q.traceIds[i]));
+    if(operation=="status")return {{"mode","detailed"},{"protocol_version",wire.version},{"protocolSupported",true},{"available",available},
         {"provider",Text(q.provider)},{"reason",targetSupported ? Text(q.reason) :
             (targetBits==32||targetBits==64 ? "Collector does not support the attached target address width" :
                 "Detailed capture requires a process target with a known x86/x64 address width")},
-        {"trace_id",q.currentTraceId?json(std::to_string(q.currentTraceId)):json(nullptr)},
+        {"trace_id",q.captureCount?retained.back():json(nullptr)},{"trace_ids",retained},{"maxCaptures",q.maxCaptures},
+        {"kernelScope",bool(q.features&v2::KernelScope)},{"pagePassLimit",bool(q.features&v2::PageLimit)},
+        {"threadIdentity",bool(q.features&v2::ThreadIdentity)},{"maxDurationMs",wire.maxDurationMs},
         {"maxStackBytes",q.maxStackBytes},{"maxBufferRecords",q.maxRecords},{"maxBufferBytes",q.maxBufferBytes},
         {"maxPageBytes",q.maxPageBytes},{"maxFilters",q.maxFilters},{"x86",bool(q.features&cc::X86)},{"x64",bool(q.features&cc::X64)},
         {"clock",{{"kind",ClockName(q.clock)},{"frequency_hz",q.clockFrequency?json(std::to_string(q.clockFrequency)):json(nullptr)},
             {"cross_cpu_synchronized",bool(q.features&cc::SynchronizedClock)}}}};
     if(!available)return {{"error","Detailed caller capture is unavailable"},{"available",false}};
-    cc::StartRequest start{};
+    v2::StartRequest start{};
     IpcCommand command=IpcCommand::ReadCallerCapture;
     if(operation=="start") {
-        start.version=cc::kVersion;
+        start.version=v2::kVersion;
         if(!args.contains("address")||!args["address"].is_string()||
             !ParseAddress(args["address"].get<std::string>(),start.address)||!start.address)
             return {{"error","A nonzero function-entry address is required"}};
+        const auto scope=args.contains("scope")?args["scope"]:json("process");
+        if(scope!="process"&&scope!="kernel")return {{"error","scope must be process or kernel"}};
+        const bool kernel=scope=="kernel";
+        if(kernel!=(start.address>=v2::kKernelHalf))
+            return {{"error",kernel?"scope=kernel requires a kernel address":
+                "A kernel address requires scope=kernel, which records entries from every process and system thread"}};
+        if(kernel&&!(q.features&v2::KernelScope))return {{"error","Backend does not support kernel function entries in detailed capture"}};
+        start.scope=kernel?v2::Scope::Kernel:v2::Scope::Process;
+        if(!U32(args,"max_page_passes",0,UINT32_MAX,start.maxPagePasses))return {{"error","max_page_passes must be 0..4294967295"}};
+        if(start.maxPagePasses&&!(q.features&v2::PageLimit))return {{"error","Backend does not support max_page_passes"}};
         auto bits=session_.TargetAddressBits();
         if(bits!=32&&bits!=64)return {{"error","Target address width is unknown"}};
-        if(!contextWidths&&bits==32&&(start.address>UINT32_MAX||!(q.features&cc::X86)))return {{"error","Address or capture architecture is unsupported"}};
+        if(!kernel&&!contextWidths&&bits==32&&(start.address>UINT32_MAX||!(q.features&cc::X86)))return {{"error","Address or capture architecture is unsupported"}};
         if(((!contextWidths&&bits==64)||start.address>UINT32_MAX)&&!(q.features&cc::X64))return {{"error","Backend does not support x64 caller capture"}};
         if(!U32(args,"stack_bytes",(std::min)(256u,q.maxStackBytes),q.maxStackBytes,start.stackBytes)||
             !U32(args,"buffer_records",(std::min)(4096u,q.maxRecords),q.maxRecords,start.bufferRecords)||
             !U32(args,"buffer_bytes",(std::min)(4u*1024*1024,q.maxBufferBytes),q.maxBufferBytes,start.bufferBytes)||
-            !U32(args,"duration_ms",5000,cc::kMaxDurationMs,start.durationMs)||
+            !U32(args,"duration_ms",5000,wire.maxDurationMs,start.durationMs)||
             !Decimal(args,"max_hits",1000,start.maxHits))return {{"error","Invalid detailed capture limits; max_hits must be an exact decimal string"}};
         if(args.contains("filters")) {
             if(!args["filters"].is_array()||args["filters"].size()>q.maxFilters)return {{"error","Too many filters or unsupported register filters"}};
@@ -198,44 +300,49 @@ json McpServer::ToolCallerCapture(const json& args) {
                 out.reg=static_cast<uint32_t>(found-std::begin(kRegisters));
             }
         }
-        if(!ConfigValid(start))return {{"error","Capture needs nonzero buffers, at least one stop boundary and canonical filters"}};
+        if(!ConfigValid(start,wire))return {{"error","Capture needs nonzero buffers, at least one stop boundary and canonical filters"}};
         command=IpcCommand::StartCallerCapture;
-        if(!exchange(command,&start,sizeof(start),bytes,error))return error;
+        const auto old=Downgrade(start);
+        if(!(wire.version==cc::kVersion?exchange(command,&old,sizeof(old),bytes,error):
+            exchange(command,&start,sizeof(start),bytes,error)))return error;
     } else if(operation=="stop") {
         command=IpcCommand::StopCallerCapture;
-        const cc::StopRequest stop{cc::kVersion,0,trace};
+        const cc::StopRequest stop{wire.version,0,trace};
         if(!exchange(command,&stop,sizeof(stop),bytes,error))return error;
     } else {
-        const cc::ReadRequest read{cc::kVersion,operation=="export"?0:maximum,trace,cursor,q.maxPageBytes,0};
+        const cc::ReadRequest read{wire.version,operation=="export"?0:maximum,trace,cursor,q.maxPageBytes,0};
         if(!exchange(command,&read,sizeof(read),bytes,error))return error;
     }
 
-    cc::Response first{};
+    v2::Response first{};
     bool haveFirst=false;
     uint64_t exportBytes=0,exportWireBytes=0;
     bool exportIncomplete=false;
     json all=json::array(),result;
     for(;;) {
-        cc::Response h{};
-        if(bytes.size()<sizeof(h)||bytes.size()>q.maxPageBytes)return {{"error","Incomplete or oversized caller capture receipt; outcome is unconfirmed"}};
+        v2::Response h{};
+        if(bytes.size()<wire.response||bytes.size()>q.maxPageBytes)return {{"error","Incomplete or oversized caller capture receipt; outcome is unconfirmed"}};
+        const size_t wirePayload=bytes.size()-wire.response;
+        if(wire.version==cc::kVersion&&!Upgrade(bytes))return {{"error","Malformed caller capture receipt or record; outcome is unconfirmed"}};
         std::memcpy(&h,bytes.data(),sizeof(h));
-        const bool active=bool(h.flags&cc::Active);
-        if(h.version!=cc::kVersion||!h.traceId||(trace&&trace!=h.traceId)||(h.flags&~7u)||h.reserved||
-            static_cast<uint32_t>(h.stopReason)>6||active!=(h.stopReason==cc::StopReason::Active)||
-            !ConfigValid(h.config)||h.config.stackBytes>q.maxStackBytes||h.config.bufferRecords>q.maxRecords||
+        const bool active=bool(h.flags&cc::Active),kernel=h.config.scope==v2::Scope::Kernel;
+        if(h.version!=v2::kVersion||!h.traceId||(trace&&trace!=h.traceId)||(h.flags&~7u)||h.reserved||
+            h.stopReason>cc::StopReason::TargetExited||active!=(h.stopReason==cc::StopReason::Active)||
+            !ConfigValid(h.config,wire)||(kernel&&!(q.features&v2::KernelScope))||h.config.stackBytes>q.maxStackBytes||h.config.bufferRecords>q.maxRecords||
             h.config.bufferBytes>q.maxBufferBytes||h.config.filterCount>q.maxFilters||
-            h.totalRecords>h.config.bufferRecords||h.totalRecords>h.config.bufferBytes/sizeof(cc::Record)||
+            h.totalRecords>h.config.bufferRecords||h.totalRecords>h.config.bufferBytes/wire.record||
             h.matchedHits<h.totalRecords||(h.config.maxHits&&h.matchedHits>h.config.maxHits)||
             h.clock!=q.clock||h.clockFrequency!=q.clockFrequency||
             h.cursor!=cursor||h.cursor>h.totalRecords||h.nextCursor!=h.cursor+h.count||
             h.count>h.totalRecords-h.cursor||h.count>maximum||
-            h.payloadBytes!=bytes.size()-sizeof(h)||(h.count&&active)||
+            h.payloadBytes!=bytes.size()-sizeof(h)||(h.count&&active&&wire.version==cc::kVersion)||
             (maximum&&h.cursor<h.totalRecords&&!h.count)||
             (operation=="stop"&&active)||
             (operation=="start"&&(std::memcmp(&h.config,&start,sizeof(start))||h.count||h.cursor||
-                (q.currentTraceId&&h.traceId==q.currentTraceId)))||
+                std::find(q.traceIds,q.traceIds+q.captureCount,h.traceId)!=q.traceIds+q.captureCount))||
             (h.stopReason==cc::StopReason::MaxHits&&(!h.config.maxHits||h.matchedHits!=h.config.maxHits))||
             (h.stopReason==cc::StopReason::Duration&&!h.config.durationMs)||
+            (h.stopReason==cc::StopReason::PagePasses&&(!h.config.maxPagePasses||h.pagePasses<h.config.maxPagePasses))||
             ((h.flags&cc::Overflow)&&(!(h.flags&cc::Incomplete)||h.stopReason!=cc::StopReason::Buffer))||
             (h.lostRecords!=0&&!(h.flags&cc::Incomplete)))
             return {{"error","Inconsistent caller capture receipt; outcome is unconfirmed"}};
@@ -246,18 +353,22 @@ json McpServer::ToolCallerCapture(const json& args) {
         size_t offset=sizeof(h);
         bool incomplete=bool(h.flags&(cc::Incomplete|cc::Overflow))||h.lostRecords!=0;
         for(uint32_t i=0;i<h.count;++i) {
-            cc::Record r{};
+            v2::Record r{};
             if(bytes.size()-offset<sizeof(r))return {{"error","Short caller capture record"}};
             std::memcpy(&r,bytes.data()+offset,sizeof(r));
+            const bool thread=bool(r.flags&v2::ThreadValid);
             if(r.recordBytes!=sizeof(r)+r.stackCaptured||r.recordBytes>bytes.size()-offset||
                 r.stackRequested!=h.config.stackBytes||r.stackCaptured>r.stackRequested||
                 r.sequence!=h.cursor+i+1||r.functionAddress!=h.config.address||
-                r.pid!=session_.GetTargetPid()||!r.tid||(r.addressBits!=32&&r.addressBits!=64)||
-                (!contextWidths&&r.addressBits!=targetBits)||
+                // Kernel code also runs on the idle thread, whose PID and TID are 0.
+                (thread?!kernel&&!r.tid:r.tid||r.threadObject||(wire.version!=cc::kVersion&&r.pid))||
+                (!kernel&&(thread||wire.version==cc::kVersion)&&r.pid!=session_.GetTargetPid())||
+                kernel!=bool(r.flags&v2::KernelMode)||
+                (kernel?r.addressBits!=64:(r.addressBits!=32&&r.addressBits!=64)||(!contextWidths&&r.addressBits!=targetBits))||
                 (r.addressBits==32&&(!(q.features&cc::X86)||(contextWidths&&(r.validRegisters&0xFF00u))))||
                 (r.addressBits==64&&!(q.features&cc::X64))||
                 r.registers[cc::Rip]!=r.functionAddress||
-                (r.flags&~3u)||(r.validRegisters&~cc::kRegisterMask)||
+                (r.flags&~v2::kRecordFlags)||(r.validRegisters&~cc::kRegisterMask)||
                 (r.validRegisters&cc::kRequiredRegisters)!=cc::kRequiredRegisters||
                 static_cast<uint32_t>(r.stackStatus)>3||
                 (r.stackStatus==cc::StackStatus::NotRequested&&(r.stackRequested||r.stackCaptured))||
@@ -288,8 +399,12 @@ json McpServer::ToolCallerCapture(const json& args) {
             if(r.stackStatus==cc::StackStatus::Partial||r.stackStatus==cc::StackStatus::Unreadable)incomplete=true;
             const char* status=r.stackStatus==cc::StackStatus::Complete?"complete":
                 r.stackStatus==cc::StackStatus::Partial?"partial":r.stackStatus==cc::StackStatus::Unreadable?"unreadable":"not_requested";
-            records.push_back({{"sequence",std::to_string(r.sequence)},{"pid",r.pid},{"tid",r.tid},{"cpu",r.cpu},
-                {"addressBits",r.addressBits},{"execution_mode","user"},{"functionAddress",HexAddr(r.functionAddress)},
+            // A process-scope hit is the target's whether or not its thread is known.
+            records.push_back({{"sequence",std::to_string(r.sequence)},
+                {"pid",thread?json(r.pid):kernel?json(nullptr):json(session_.GetTargetPid())},{"tid",thread?json(r.tid):json(nullptr)},
+                {"threadObject",r.threadObject?json(HexAddr(r.threadObject)):json(nullptr)},
+                {"cr3",r.pageTable?json(HexAddr(r.pageTable)):json(nullptr)},{"cpu",r.cpu},
+                {"addressBits",r.addressBits},{"execution_mode",kernel?"kernel":"user"},{"functionAddress",HexAddr(r.functionAddress)},
                 {"callerAddress",(r.flags&cc::CallerValid)?json(HexAddr(r.callerAddress)):json(nullptr)},
                 {"timestamp",(r.flags&cc::TimestampValid)?json(std::to_string(r.timestamp)):json(nullptr)},
                 {"registers",std::move(regs)},{"stack",{{"address",HexAddr(r.registers[cc::Rsp])},
@@ -298,10 +413,12 @@ json McpServer::ToolCallerCapture(const json& args) {
             offset+=r.recordBytes;
         }
         if(offset!=bytes.size())return {{"error","Trailing caller capture payload bytes"}};
-        result={{"mode","detailed"},{"protocol_version",cc::kVersion},{"trace_id",std::to_string(h.traceId)},
+        result={{"mode","detailed"},{"protocol_version",wire.version},{"trace_id",std::to_string(h.traceId)},
             {"active",active},{"stop_reason",StopName(h.stopReason)},{"totalRecords",std::to_string(h.totalRecords)},
             {"matchedHits",std::to_string(h.matchedHits)},{"filteredHits",Counter(h.filteredHits)},{"lostRecords",Counter(h.lostRecords)},
+            {"pagePasses",wire.version==cc::kVersion?json(nullptr):json(std::to_string(h.pagePasses))},
             {"incomplete",incomplete},{"bufferOverflow",bool(h.flags&cc::Overflow)},
+            {"start",h.startUtcNs?json{{"timestamp",std::to_string(h.startTimestamp)},{"utc_ns",std::to_string(h.startUtcNs)}}:json(nullptr)},
             {"stackBytes",h.config.stackBytes},{"bufferRecords",h.config.bufferRecords},{"bufferBytes",h.config.bufferBytes},
             {"max_hits",std::to_string(h.config.maxHits)},{"duration_ms",h.config.durationMs},
             {"cursor",std::to_string(h.cursor)},{"nextCursor",std::to_string(h.nextCursor)},
@@ -314,7 +431,7 @@ json McpServer::ToolCallerCapture(const json& args) {
             const auto& f=h.config.filters[i];
             filters.push_back({{"register",kRegisters[f.reg]},{"mask",HexAddr(f.mask)},{"equals",HexAddr(f.expected)}});
         }
-        result["config"]={{"address",HexAddr(h.config.address)},{"stack_bytes",h.config.stackBytes},
+        result["config"]={{"address",HexAddr(h.config.address)},{"scope",kernel?"kernel":"process"},{"max_page_passes",h.config.maxPagePasses},{"stack_bytes",h.config.stackBytes},
             {"max_hits",std::to_string(h.config.maxHits)},{"duration_ms",h.config.durationMs},
             {"buffer_records",h.config.bufferRecords},{"buffer_bytes",h.config.bufferBytes},{"filters",std::move(filters)},
             {"data_policy","original"},{"transaction_policy","omit"}};
@@ -324,7 +441,7 @@ json McpServer::ToolCallerCapture(const json& args) {
         }
         if(active)return {{"error","Stop the capture before exporting records"}};
         exportIncomplete=exportIncomplete||incomplete;
-        exportWireBytes+=h.payloadBytes;
+        exportWireBytes+=wirePayload;
         if(exportWireBytes>h.config.bufferBytes)return {{"error","Exported records exceed the accepted byte capacity"}};
         if(maximum) {
             for(auto& item:records) {
@@ -339,7 +456,7 @@ json McpServer::ToolCallerCapture(const json& args) {
             break;
         }
         cursor=h.nextCursor;maximum=256;
-        const cc::ReadRequest read{cc::kVersion,maximum,trace,cursor,q.maxPageBytes,0};
+        const cc::ReadRequest read{wire.version,maximum,trace,cursor,q.maxPageBytes,0};
         if(!exchange(IpcCommand::ReadCallerCapture,&read,sizeof(read),bytes,error))return error;
     }
     if(std::chrono::steady_clock::now()>=deadline)return {{"error","Caller capture operation deadline expired before artifact creation"}};

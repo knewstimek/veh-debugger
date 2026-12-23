@@ -1479,18 +1479,20 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 		 {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}}),
 
 		Tool(&McpServer::ToolTraceCallers, "trace", 0, true,
-			{{"name", "veh_trace_callers"}, {"description", "Default standard mode collects caller hit counts; duration_ms takes precedence. Standard VEH resumes/pauses and x86 [ESP] is entry-only; hypervisor standard preserves state. Detour/detailed never resume/pause. Detailed records hit-time integer registers/raw stack, filters and limits; check status for attached-target availability, then start/stop/read/export. Backend support required; no fallback or complete-unwind guarantee."},
+			{{"name", "veh_trace_callers"}, {"description", "Default standard mode collects caller hit counts; duration_ms takes precedence. Standard VEH resumes/pauses and x86 [ESP] is entry-only; hypervisor standard preserves state. Detour/detailed never resume/pause. Detailed records hit-time integer registers/raw stack, thread and time, with filters and limits, for user or (scope=kernel) kernel function entries, several captures at once where status shows maxCaptures>1; check status for attached-target availability, then start/stop/read/export. Backend support required; no fallback or complete-unwind guarantee."},
 		 {"inputSchema", {{"type", "object"}, {"properties", {
                 {"mode", {{"type", "string"}, {"enum", json::array({"standard", "detour", "detailed"})}, {"default", "standard"}}},
                 {"operation", {{"type", "string"}, {"enum", json::array({"status", "start", "stop", "read", "export"})}, {"description", "Detour/detailed only; default status. export is detailed-only"}}},
                 {"trace_id", {{"type", "string"}, {"description", "Exact capture ID from start; detour/detailed read/stop and detailed export"}}},
                 {"cursor", {{"type", "string"}, {"description", "Read: exact returned nextCursor, default 0"}}},
-                {"max", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256}, {"default", 0}, {"description", "Detour/detailed read: 0 summary only; stopped pages up to 256 records (byte limits may return fewer)"}}},
+                {"max", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256}, {"default", 0}, {"description", "Detour/detailed read: 0 summary only; pages up to 256 records (byte limits may return fewer), of a stopped capture, or of an active detailed one when status shows protocol_version 2"}}},
                 {"buffer_records", {{"type", "integer"}, {"minimum", 1}, {"maximum", 65536}, {"description", "Start: default min(4096, backend limit)"}}},
                 {"data_policy", {{"type", "string"}, {"enum", json::array({"original", "patched"})}, {"default", "original"}, {"description", "Detour start only: patched exposes E9/detour bytes to target reads; integrity checks/self-code reads can change"}}},
                 {"transaction_policy", {{"type", "string"}, {"enum", json::array({"omit", "rollback"})}, {"default", "omit"}, {"description", "Detour start only: omit all transactional records; rollback stages until commit and discards aborted records"}}},
                 {"include_ip", {{"type", "boolean"}, {"default", true}, {"description", "Detour start only: request instruction addresses; unavailable IP remains null"}}},
 			{"address", {{"type", "string"}, {"description", "Standard trace address or detour/detailed start function entry"}}},
+                {"scope", {{"type", "string"}, {"enum", json::array({"process", "kernel"})}, {"default", "process"}, {"description", "Detailed start: process = a user-mode entry in the attached process; kernel = a kernel address, recorded for every process and system thread. Needs kernelScope in status"}}},
+                {"max_page_passes", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295u}, {"default", 0}, {"description", "Detailed start: ends only this capture (stop_reason page_passes) after this many instructions of the entry's 4 KiB page ran under the monitor; 0 = no limit. pagePasses in read shows the count"}}},
                 {"stack_bytes", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}, {"description", "Detailed start: bytes copied at each hit from SP; default min(256, backend limit)"}}},
                 {"max_hits", {{"type", "string"}, {"description", "Detailed start: exact decimal hit limit, default 1000; 0 disables; duration_ms or max_hits must be nonzero"}}},
                 {"buffer_bytes", {{"type", "integer"}, {"minimum", 216}, {"maximum", 67108864}, {"description", "Detailed start: total retained record bytes; default min(4 MiB, backend limit)"}}},
@@ -1503,7 +1505,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
                     {"required", json::array({"path"})}, {"additionalProperties", false},
                     {"description", "Detailed read/export: new MCP-host file. Export gathers all stopped pages; caller owns retention"}}},
 			{"duration_sec", {{"type", "integer"}, {"description", "Standard: collection seconds (default 5, max 60)"}}},
-			{"duration_ms", {{"type", "integer"}, {"description", "Standard: 50-60000, overrides duration_sec. Detailed start: 0-60000, default 5000; 0 disables the time limit"}}}
+			{"duration_ms", {{"type", "integer"}, {"description", "Standard: 50-60000, overrides duration_sec. Detailed start: 0 to maxDurationMs in status, default 5000; 0 disables the time limit"}}}
 		 }}}}}),
 
 		Tool(&McpServer::ToolTraceCalls, "trace", 0, true,
