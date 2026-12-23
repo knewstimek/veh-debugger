@@ -390,6 +390,15 @@ Capabilities report command/feature support, not maximum, used or remaining
 breakpoint slots. A backend that returns `LimitReached` on a full breakpoint table
 produces an explicit no-free-slot error; remove an existing breakpoint before retrying.
 
+`backend.unsupported` describes the **current connection**, not the backend type: the
+same backend can serve different tools in another `target_scope`, so check it again
+after reconnecting. For a hypervisor backend it names the tools below the OS one by one
+(`hidden_hook`, `events`, `address_space`, `transparency`, `msr`, `cpuid` and others);
+for the default VEH DLL the single name `system_inspection` stands for all of them. A
+backend can still refuse an argument combination of a tool that is not listed.
+`hiddenBreakpoints` means that `veh_set_breakpoint` leaves the target's code bytes
+unchanged; it says nothing about `veh_hidden_hook`.
+
 Register a VM backend in `veh-backends.json` beside the server, or select another
 file with `VEH_BACKENDS`. Relative executable paths resolve from that file's
 directory. Supply the backend's VM selection/connection arguments in `args`.
@@ -433,6 +442,9 @@ Use `veh_virtual_machine` for explicit whole-VM control and bounded vCPU records
 Physical memory read/write is available when advertised; search/dump needs a
 server operation and is unavailable in VM scope. Guest process attachment still
 uses `target_scope="guest"` and a validated nonzero guest PID.
+A VM session has no selected process, so a backend may leave out process commands such
+as `veh_hidden_hook`, `veh_event` and `veh_address_space`; attach to a guest PID for
+those. `veh_hidden_hook` and `veh_event` never fill in the attached PID: pass `pid`.
 
 **MCP Tools**
 

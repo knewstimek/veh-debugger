@@ -129,7 +129,8 @@ MCP can also attach through an external backend with `backend` or `agent`.
 For VM guest PIDs, register `target_scope: "guest"` in `veh-backends.json`
 (or pass it to `veh_attach`); backend PID/address-width validation is required.
 Guest MCP `veh_launch`/`stopOnEntry` requires a registered local backend with `target_scope=guest` and `guest_launch=true`; DAP remains attach-only. Other commands depend on
-the attach response's `backend.unsupported`. This is MCP support, not a guest
+the attach response's `backend.unsupported`, which describes the current backend and
+`target_scope`; check it again after reconnecting. This is MCP support, not a guest
 extension to the VSCode DAP launch configuration. Use `veh_toolbox` with
 `operation="describe"` for the live attach/launch schema. See the repository's
 English README for registration and prerequisites.
@@ -293,6 +294,9 @@ OS process snapshot, from the VM session or, before any session, with
 `veh_attach(target_scope="guest")`. Short image names escape non-ASCII bytes as
 `\\xNN`. A remote backend that serves one session at a time refuses a
 different-scope attach with `backend_busy`; detach first.
+A VM session has no selected process, so a backend may leave out process commands such
+as `veh_hidden_hook`, `veh_event` and `veh_address_space`; attach to a guest PID for
+those. `veh_hidden_hook` and `veh_event` never fill in the attached PID: pass `pid`.
 
 ## Requirements
 

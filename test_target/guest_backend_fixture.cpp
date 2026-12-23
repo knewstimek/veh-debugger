@@ -892,8 +892,8 @@ int wmain(int argc, wchar_t** argv) {
                 if (!reply(pipe, header.command, veh::IpcStatus::Ok)) break;
             } else {
                 // These two receipts have the same fixed status/id layout.
-                veh::AddHiddenHookResponse response{mode == L"system-receipts-error" ?
-                    veh::IpcStatus::Error : veh::IpcStatus::Ok, 7};
+                veh::AddHiddenHookResponse response{mode == L"system-receipts-error" ? veh::IpcStatus::Error :
+                    mode == L"system-receipts-refused" ? veh::IpcStatus::Unsupported : veh::IpcStatus::Ok, 7};
                 std::vector<unsigned char> result(sizeof(response) +
                     (mode == L"system-receipts-long" ? 1 : 0), 0);
                 std::memcpy(result.data(), &response, sizeof(response));

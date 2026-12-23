@@ -12,7 +12,7 @@ Use this self-contained skill for an explicitly selected external backend. Its i
 - Restore the user's goal, prohibited methods, allowed dependencies and authorization. Choose one observation, expected result, bounded time/hit/step budget and stopping condition. Track task-launched versus borrowed targets and owned instrumentation.
 - Separate configuration on disk, client-loaded overrides, live server profile, client filters/approvals and actual tool bindings. Preserve global defaults. Confirm backend registration before attach; unknown backend is not evidence of guest failure.
 - Use directly exposed VEH MCP tools; discover only missing schemas with a filtered `veh_toolbox` manifest. Prefer native backend search/batch/trace over per-address reads or a new bridge. Do not start another server or kill an active agent tree to fix a connection.
-- Confirm current backend, target scope, PID/TID, address width, module bases and capabilities. Requalify after reconnect; profile exposure, tool count and schema parameters do not establish support. Do not carry old workarounds forward without checking invalidation.
+- Confirm current backend, target scope, PID/TID, address width, module bases and capabilities. Requalify after reconnect; profile exposure, tool count and schema parameters do not establish support. `backend.unsupported` lists what this backend does not serve in this target scope; a VM-scope session may lack process commands that a guest PID attach has. `hiddenBreakpoints` describes `veh_set_breakpoint` only, not `veh_hidden_hook`. Do not carry old workarounds forward without checking invalidation.
 
 ## Control the correct scope and method
 

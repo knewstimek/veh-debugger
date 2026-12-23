@@ -8,6 +8,14 @@
 
 - `veh_trace_basic_blocks` returns `entry_vector_state` (MXCSR and XMM0-15, XMM0-7 on x86) for a trace that records from the stop, so a replay can start from the SSE state the thread had. Backends advertise the new `GetVectorState` IPC command (0x0029) through `GetCapabilities`; older backends simply omit the field.
 
+- The attach response's `backend.unsupported` names each tool below the OS that a hypervisor backend does not serve in the current `target_scope`: `processes`, `kernel_modules`, `system_memory`, `translate`, `address_space`, `hidden_hook`, `events`, `transparency`, `msr`, `cpuid`, `port_io`, `idt`, `apic` and `pci`. Before, such a tool was refused although the list did not mention it. The VEH DLL still reports the single name `system_inspection`.
+
+### Fixed
+
+- A system tool refused in a hypervisor backend session no longer says to attach with a hypervisor backend. The error names the connected backend and its scope, and in VM scope says how to attach to a guest process instead.
+
+- `veh_hidden_hook` and `veh_event` refusals name the arguments the backend judged. When `pid` was omitted they also give the attached PID to pass, because `pid` 0 selects the kernel or any process. The tool descriptions state this and that support depends on the backend and its scope.
+
 ## 1.3.1 - 2026-12-05
 
 ### Added

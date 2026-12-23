@@ -96,6 +96,33 @@ std::string EscapedProcessName(const char* bytes, size_t limit) {
 	return out;
 }
 
+// A command can be missing from the backend or only from this session's scope;
+// the message names both, because each needs a different fix.
+std::string UnavailableMessage(const DebugSession& session) {
+	const auto& info = session.GetBackendInfo();
+	if (info.backend != IpcBackend::Hypervisor)
+		return "Unavailable: backend '" + info.name + "' does not serve this tool; attach with a backend running below "
+			"the OS (a hypervisor backend).";
+	const bool vm = session.IsVirtualMachineTarget();
+	std::string text = "Unavailable: backend '" + info.name + "' does not advertise this command in this " +
+		(vm ? "vm" : session.IsGuestTarget() ? "guest" : "host") + "-scope session.";
+	if (vm)
+		text += " A backend may advertise process commands only for a selected process: take a pid from veh_processes, "
+			"veh_detach, then veh_attach with target_scope=guest and that pid.";
+	return text;
+}
+
+// The backend serves the command but refused this rule: say which arguments it
+// judged, and that pid 0 never means the attached process.
+std::string NotAdded(IpcStatus status, const char* fields, uint32_t pid, uint32_t attached) {
+	std::string text = std::string("not added: ") + StatusText(status);
+	if (status != IpcStatus::Unsupported) return text;
+	text += std::string(" with this combination of ") + fields;
+	if (!pid && attached)
+		text += "; pid 0 is not the attached process, pass pid=" + std::to_string(attached) + " to select it";
+	return text;
+}
+
 } // namespace
 
 // Request/response exchange for one system command, with the backend check.
@@ -103,8 +130,7 @@ bool McpServer::SystemExchange(IpcCommand cmd, const void* payload, uint32_t siz
 	json& error, int timeoutMs) {
 	if (!session_.IsAttached()) { error = {{"error", NotAttachedMessage()}}; return false; }
 	if (!session_.GetBackendInfo().Supports(cmd)) {
-		error = {{"error", "Unavailable: this tool needs a backend running below the OS (attach with a hypervisor "
-			"backend). The current backend does not serve system inspection."}};
+		error = {{"error", UnavailableMessage(session_)}};
 		return false;
 	}
 	if (!session_.GetPipeClient().SendAndReceive(cmd, payload, size, response, timeoutMs) ||
@@ -770,7 +796,8 @@ json McpServer::ToolEvent(const json& args) {
 		if (!SystemExchange(IpcCommand::AddSystemEvent, &req, sizeof(req), resp, error)) return error;
         IpcStatus status{};
         std::memcpy(&status, resp.data(), sizeof(status));
-        if (status != IpcStatus::Ok) return {{"error", std::string("not added: ") + StatusText(status)}};
+        if (status != IpcStatus::Ok) return {{"error", NotAdded(status, "type, pid, tid, cpu, mode and action",
+            req.pid, session_.GetTargetPid())}};
         if (resp.size() != sizeof(AddSystemEventResponse))
             return {{"error", "AddSystemEvent: malformed response; registration is unconfirmed"}};
 		const auto* r = reinterpret_cast<const AddSystemEventResponse*>(resp.data());
@@ -852,7 +879,7 @@ json McpServer::ToolHiddenHook(const json& args) {
 	if (!SystemExchange(IpcCommand::AddHiddenHook, &req, sizeof(req), resp, error)) return error;
     IpcStatus status{};
     std::memcpy(&status, resp.data(), sizeof(status));
-    if (status != IpcStatus::Ok) return {{"error", std::string("not added: ") + StatusText(status)}};
+    if (status != IpcStatus::Ok) return {{"error", NotAdded(status, "address and pid", req.pid, session_.GetTargetPid())}};
     if (resp.size() != sizeof(AddHiddenHookResponse))
         return {{"error", "AddHiddenHook: malformed response; registration is unconfirmed"}};
 	const auto* r = reinterpret_cast<const AddHiddenHookResponse*>(resp.data());

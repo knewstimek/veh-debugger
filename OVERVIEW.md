@@ -581,4 +581,7 @@ target, OS thread identity or single process address width. VM agents receive
 Use `veh_virtual_machine` for explicit whole-VM control and bounded vCPU records.
 Physical memory read/write is available when advertised; search/dump needs a
 server operation and is unavailable in VM scope. Guest process attachment still
-uses `target_scope="guest"` and a validated nonzero guest PID.
+uses `target_scope="guest"` and a validated nonzero guest PID. A backend advertises
+commands per connection, so one that serves process commands for a guest PID may leave
+them out of a VM session; `backend.unsupported` and the unavailable error follow the
+advertised commands of the current session.

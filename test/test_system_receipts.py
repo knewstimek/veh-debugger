@@ -6,6 +6,64 @@ from owned_mcp_client import OwnedMcpClient
 
 
 AGENT = str(Path(RELEASE) / "guest_backend_fixture.exe")
+TARGET = str(Path(RELEASE) / "test_target.exe")
+SYSTEM_TOOLS = {
+    "processes", "kernel_modules", "system_memory", "translate", "address_space", "hidden_hook", "events",
+    "transparency", "msr", "cpuid", "port_io", "idt", "apic", "pci",
+}
+
+
+def check_unavailable(client, expected, absent):
+    """A command the session does not advertise names the session, direct and in a batch."""
+    for tool, args in (
+        ("veh_transparency", {}),
+        ("veh_address_space", {}),
+        ("veh_msr", {"index": "0x10"}),
+    ):
+        result = client.tool(tool, args)
+        text = result.get("error", "")
+        assert all(part in text for part in expected), (tool, result)
+        assert not any(part in text for part in absent), (tool, result)
+        batch = client.tool("veh_batch", {"steps": [{"tool": tool, "args": args}]})
+        assert batch["results"][0]["result"] == result, (tool, result, batch)
+
+
+def check_support_reports(client):
+    """backend.unsupported, unavailable commands and refused rules point at the actual cause."""
+    guest = {"pid": 424242, "target_scope": "guest", "agent": AGENT,
+             "agent_args": ["--metadata", "system-receipts-refused"]}
+    attached = client.tool("veh_attach", guest)
+    assert attached.get("success"), attached
+    unsupported = set(attached["backend"]["unsupported"])
+    assert SYSTEM_TOOLS & unsupported == SYSTEM_TOOLS - {"hidden_hook", "events"}, attached
+    check_unavailable(client, ("does not advertise", "guest-scope"), ("attach with a", "veh_processes"))
+    hook = {"operation": "add", "address": "0x1000", "set": {"rax": "0x10"}}
+    event = {"operation": "add", "type": "cpuid"}
+    for tool, args, fields in (("veh_hidden_hook", hook, "address and pid"),
+                               ("veh_event", event, "type, pid, tid, cpu, mode and action")):
+        omitted = client.tool(tool, args).get("error", "")
+        assert "unsupported by this backend" in omitted and fields in omitted, omitted
+        assert "pass pid=424242" in omitted, omitted
+        chosen = client.tool(tool, dict(args, pid=424242)).get("error", "")
+        assert fields in chosen and "pass pid=" not in chosen, chosen
+    assert client.tool("veh_detach").get("success")
+
+    attached = client.tool("veh_attach", {"target_scope": "vm", "agent": AGENT,
+                                          "agent_args": ["--metadata", "machine"]})
+    assert attached.get("success"), attached
+    unsupported = set(attached["backend"]["unsupported"])
+    assert SYSTEM_TOOLS & unsupported == SYSTEM_TOOLS - {"processes"}, attached
+    check_unavailable(client, ("vm-scope", "veh_processes", "veh_detach", "target_scope=guest"), ("attach with a",))
+    assert "vm-scope" in client.tool("veh_hidden_hook", dict(hook, pid=4242)).get("error", "")
+    assert client.tool("veh_detach").get("success")
+
+    # The injected DLL serves none of them: one family name, and a backend is what is missing.
+    launched = client.tool("veh_launch", {"program": TARGET, "stopOnEntry": True})
+    assert launched.get("success"), launched
+    unsupported = set(launched["backend"]["unsupported"])
+    assert "system_inspection" in unsupported and not SYSTEM_TOOLS & unsupported, launched
+    check_unavailable(client, ("veh-dll", "attach with a backend running below the OS"), ("-scope",))
+    assert client.tool("veh_terminate").get("success")
 
 
 def run():
@@ -55,7 +113,8 @@ def run():
                 assert batch["failed"] == (1 if rejected else 0), batch
 
             assert client.tool("veh_detach").get("success")
-    print("PASS system event/hook exact receipts, valid empty lists, bounded counts and direct/batch parity")
+        check_support_reports(client)
+    print("PASS system event/hook exact receipts, valid empty lists, bounded counts, support reports and direct/batch parity")
 
 
 if __name__ == "__main__":

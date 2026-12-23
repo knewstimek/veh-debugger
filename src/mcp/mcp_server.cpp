@@ -1208,7 +1208,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			{"processName", {{"type", "string"}, {"description", "Exact local executable filename."}}},
 			{"attachTimeoutMs", {{"type", "integer"}, {"minimum", 1}, {"default", 10000}}},
 			{"attachPollIntervalMs", {{"type", "integer"}, {"minimum", 1}, {"default", 50}}},
-			{"backend", {{"type", "string"}, {"description", "veh (default): inject the VEH DLL. Any other name: an out-of-process agent registered in veh-backends.json next to the server (or VEH_BACKENDS); nothing is injected. The response's backend.unsupported lists tool families the backend cannot serve."}}},
+			{"backend", {{"type", "string"}, {"description", "veh (default): inject the VEH DLL. Any other name: an out-of-process agent registered in veh-backends.json next to the server (or VEH_BACKENDS); nothing is injected. The response's backend.unsupported lists tools this backend and scope cannot serve."}}},
 			{"agent", {{"type", "string"}, {"description", "Path of an out-of-process agent to use instead of a registered backend name. Process agent: --pid <pid> --pipe <name> [agent_args]; VM scope omits --pid."}}},
 			{"target_scope", {{"type", "string"}, {"enum", json::array({"host", "guest", "vm"})}, {"description", "host default or backend scope; guest validates PID/width; vm omits PID. VM launch unsupported; guest launch requires registered local opt-in."}}},
 			{"agent_args", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Extra arguments for agent."}}},
@@ -1738,7 +1738,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			 }}}}}),
 
 		Tool(&McpServer::ToolEvent, "system", 0, true,
-			{{"name", "veh_event"}, {"description", "Machine-wide events (like HyperDbg !cpuid/!msrread/!msrwrite/!exception/!interrupt/!ioin/!ioout/!syscall/!sysret/!vmcall/!xsetbv/!tsc/!dr/!monitor): add, remove, list. Every match is recorded with registers (veh_event_records); action=stop also halts the machine for a connected kernel debugger (veh_kd_*). The guest sees nothing. Needs a hypervisor backend."},
+			{{"name", "veh_event"}, {"description", "Machine-wide events (like HyperDbg !cpuid/!msrread/!msrwrite/!exception/!interrupt/!ioin/!ioout/!syscall/!sysret/!vmcall/!xsetbv/!tsc/!dr/!monitor): add, remove, list. Every match is recorded with registers (veh_event_records); action=stop also halts the machine for a connected kernel debugger (veh_kd_*). The guest sees nothing. Needs a hypervisor backend; which types, pids, modes and actions it accepts, and in which target_scope, is up to that backend (see backend.unsupported in the attach response)."},
 			 {"inputSchema", {{"type", "object"}, {"properties", {
 				{"operation", {{"type", "string"}, {"enum", json::array({"add", "remove", "list"})}, {"description", "Default: list"}}},
 				{"type", {{"type", "string"}, {"enum", json::array({"cpuid", "msr_read", "msr_write", "exception", "port_in", "port_out", "syscall", "sysret", "hypercall", "xsetbv", "rdtsc", "dr_access", "interrupt", "memory_read", "memory_write", "memory_execute"})}}},
@@ -1747,7 +1747,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 				{"high", {{"type", "string"}, {"description", "Value range end (inclusive)"}}},
 				{"address", {{"type", "string"}, {"description", "memory_*: start address (with pid: that process; without: kernel)"}}},
 				{"size", {{"type", "integer"}, {"description", "memory_*: bytes (within one page)"}}},
-				{"pid", {{"type", "integer"}, {"description", "Only this process (default any)"}}},
+				{"pid", {{"type", "integer"}, {"description", "Only this process (default 0: any). Not filled in from the attached process; pass its pid when the backend accepts only that one"}}},
 				{"tid", {{"type", "integer"}}},
 				{"cpu", {{"type", "integer"}}},
 				{"mode", {{"type", "string"}, {"enum", json::array({"any", "kernel", "user"})}}},
@@ -1762,11 +1762,11 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			 }}}}}),
 
 		Tool(&McpServer::ToolHiddenHook, "system", 0, true,
-			{{"name", "veh_hidden_hook"}, {"description", "Hidden execution hook (like HyperDbg !epthook2): when address executes, in process pid or in the kernel (pid 0), set registers and/or return from the function at once with a value. The code is never written; the thread does not stop. Needs a hypervisor backend."},
+			{{"name", "veh_hidden_hook"}, {"description", "Hidden execution hook (like HyperDbg !epthook2): when address executes, in process pid or in the kernel (pid 0), set registers and/or return from the function at once with a value. The code is never written; the thread does not stop. Needs a hypervisor backend that serves it in this target_scope (see backend.unsupported in the attach response; its hiddenBreakpoints is about veh_set_breakpoint, not this tool)."},
 			 {"inputSchema", {{"type", "object"}, {"properties", {
 				{"operation", {{"type", "string"}, {"enum", json::array({"add", "remove", "list"})}, {"description", "Default: list"}}},
 				{"address", {{"type", "string"}, {"description", "Hooked instruction (usually a function start)"}}},
-				{"pid", {{"type", "integer"}, {"description", "Process (default 0: kernel address)"}}},
+				{"pid", {{"type", "integer"}, {"description", "Process of a user address; pass it for the attached process too (default 0: kernel address)"}}},
 				{"set", {{"type", "object"}, {"description", "Registers to set, e.g. {\"rcx\": \"0x10\"}"}}},
 				{"return", {{"type", "string"}, {"description", "Return at once with this value (rax)"}}},
 				{"pop", {{"type", "integer"}, {"description", "Extra stack bytes the return removes (stdcall)"}}},
@@ -1861,14 +1861,14 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			 }}}}}),
 
 		Tool(&McpServer::ToolTransparency, "system", 0, true,
-			{{"name", "veh_transparency"}, {"description", "Timing transparency against anti-debug timing checks: with timing=on the target's RDTSC/RDTSCP (and clocks built on them) exclude the time the debugger holds it (stops, steps, hypervisor round trips); its clock stays monotonic. measure=true times CPUID as a process sees it without and with the compensation. Needs a hypervisor backend."},
+			{{"name", "veh_transparency"}, {"description", "Timing transparency against anti-debug timing checks: with timing=on the target's RDTSC/RDTSCP (and clocks built on them) exclude the time the debugger holds it (stops, steps, hypervisor round trips); its clock stays monotonic. measure=true times CPUID as a process sees it without and with the compensation. Needs a hypervisor backend that controls the target's clock (see backend.unsupported in the attach response)."},
 			 {"inputSchema", {{"type", "object"}, {"properties", {
 				{"timing", {{"type", "string"}, {"enum", json::array({"on", "off"})}, {"description", "Omit to leave it unchanged"}}},
 				{"measure", {{"type", "boolean"}, {"description", "Report CPUID latency without and with the compensation"}}}
 			 }}}}}),
 
 		Tool(&McpServer::ToolAddressSpace, "system", 0, true,
-			{{"name", "veh_address_space"}, {"description", "The target's page-table root (CR3) by several methods, each checked by reading the PEB through it: the process object's record, the isolation user root, the root seen with its threads, a probe of every root the processors load, and a physical-memory scan. use=chosen makes later memory access use the chosen root (for targets that tamper with their process object); use=os reverts. Allows up to 180 seconds for scan, validation and application; a wait timeout does not cancel backend effects. Needs a hypervisor backend."},
+			{{"name", "veh_address_space"}, {"description", "The target's page-table root (CR3) by several methods, each checked by reading the PEB through it: the process object's record, the isolation user root, the root seen with its threads, a probe of every root the processors load, and a physical-memory scan. use=chosen makes later memory access use the chosen root (for targets that tamper with their process object); use=os reverts. Allows up to 180 seconds for scan, validation and application; a wait timeout does not cancel backend effects. Needs a hypervisor backend and an attached process; a target_scope=vm session has none."},
 			 {"inputSchema", {{"type", "object"}, {"properties", {
 				{"method", {{"type", "string"}, {"enum", json::array({"auto", "kernel_record", "user_shadow", "observed", "probe", "scan", "all"})}, {"description", "Default: auto (first valid)"}}},
 				{"use", {{"type", "string"}, {"enum", json::array({"chosen", "os"})}, {"description", "chosen: use the first valid root from now on; os: back to the OS record"}}},

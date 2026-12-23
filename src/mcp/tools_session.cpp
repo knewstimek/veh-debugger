@@ -65,6 +65,17 @@ constexpr CommandName kOptionalCommands[] = {
 	{IpcCommand::Terminate, "terminate"}, {IpcCommand::ReadPhysical, "system_inspection"},
     {IpcCommand::ControlVirtualMachine, "virtual_machine_control"}, {IpcCommand::TraceVirtualCpu, "virtual_cpu_trace"},
 };
+// Commands below the OS. A hypervisor backend serves each by its own scope and
+// hardware, so they are named one by one; for any other backend
+// "system_inspection" already stands for the whole family.
+constexpr CommandName kSystemCommands[] = {
+	{IpcCommand::GetProcesses, "processes"}, {IpcCommand::GetSystemModules, "kernel_modules"},
+	{IpcCommand::ReadSystemMemory, "system_memory"}, {IpcCommand::TranslateAddress, "translate"},
+	{IpcCommand::ResolveAddressSpace, "address_space"}, {IpcCommand::AddHiddenHook, "hidden_hook"},
+	{IpcCommand::AddSystemEvent, "events"}, {IpcCommand::ConfigureTransparency, "transparency"},
+	{IpcCommand::AccessMsr, "msr"}, {IpcCommand::ExecuteCpuid, "cpuid"}, {IpcCommand::AccessPort, "port_io"},
+	{IpcCommand::QueryIdt, "idt"}, {IpcCommand::QueryApic, "apic"}, {IpcCommand::AccessPciConfig, "pci"},
+};
 
 // "agent" (path, optional "agent_args") or a "backend" name other than "veh"
 // selects an out-of-process agent. Names come from veh-backends.json next to the
@@ -181,6 +192,9 @@ json BackendSummary(const DebugSession::BackendInfo& info, const RemoteWorkInfo*
 	json missing = json::array();
 	for (const auto& c : kOptionalCommands)
 		if (!info.Supports(c.cmd)) missing.push_back(c.name);
+	if (info.backend == IpcBackend::Hypervisor)
+		for (const auto& c : kSystemCommands)
+			if (!info.Supports(c.cmd)) missing.push_back(c.name);
     if (work) {
         out["remote"] = {{"work_id", work->id}, {"outcome_unknown", work->outcomeUnknown}};
         missing.push_back("frontend_conditional_breakpoints");
