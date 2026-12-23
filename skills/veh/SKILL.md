@@ -17,6 +17,7 @@ Use the built-in VEH DLL for the user's next unresolved process-level question. 
 ## Observe and control
 
 - State-dependent inspection needs a confirmed current stop. Process survival, an old event and `unknown` are not proof of stopped state or UI responsiveness.
+- An attached target stops at its own faults, even ones it handles, and stays stopped until `veh_continue`; plan for that before leaving it running.
 - For selected-thread work use the actual current stop's OS thread ID. To deliberately forward an exception, use that nonzero ID with `pass_exception=true`. Decide forwarding versus consumption first; `ignore_exceptions` automatically forwards, not merely hides. Distinguish application INT3 from owned breakpoints.
 - `veh_continue` is not wait-only. Do not append `continue(wait=true)` just to wait after `continue(wait=false)`: it may return a cached stop or resume execution. Use supported notifications/state or run-to. Timeout alone does not establish running state.
 - Correlate session generation/sequence, PID/TID, stop reason, current RIP and hit counters; preserve exact string IDs. A new stop after resume can be a new exception.

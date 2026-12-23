@@ -22,6 +22,8 @@
 
 - A `veh_trace_callers` reply with `mode=detailed` whose records went to a file says so in `note`. `nextCursor` was already past those records, so a reader that did not look at `output_file` skipped them.
 
+- The `veh_attach` description says that an attached target stops at its own faults, such as an access violation, until `veh_continue`. `ignore_exceptions` of `veh_continue` names the codes to pass on without stopping.
+
 ## 1.3.1 - 2026-12-05
 
 ### Added

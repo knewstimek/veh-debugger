@@ -1202,7 +1202,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
         }}};
 	std::vector<ToolDef> tools = {
 		Tool(&McpServer::ToolAttach, "session", kLite | kInteractive, false,
-			{{"name", "veh_attach"}, {"description", "Attach to a process or VM. Local VEH can wait for processName to start. On backend_busy, use veh_detach first."},
+			{{"name", "veh_attach"}, {"description", "Attach to a process or VM. Local VEH can wait for processName to start. The target then stops at its own faults until veh_continue. On backend_busy, use veh_detach first."},
 		 {"inputSchema", {{"type", "object"}, {"properties", {
 			{"pid", {{"type", "integer"}, {"description", "Omit for processName or VM."}}},
 			{"processName", {{"type", "string"}, {"description", "Exact local executable filename."}}},
@@ -1330,7 +1330,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			{"wait", {{"type", "boolean"}, {"description", "If true, block until target stops (breakpoint/exception/pause/exit). Default: false"}}},
 			{"timeout", {{"type", "integer"}, {"description", "Max seconds to wait when wait=true (1-300, default: 10)"}}},
 			{"pass_exception", {{"type", "boolean"}, {"description", "If true, pass the current exception to the process's SEH handler instead of handling it. Use for CFF/obfuscated code with INT3. Default: false"}}},
-			{"ignore_exceptions", {{"type", "array"}, {"items", {{"type", "integer"}}}, {"description", "Exception codes to auto-pass to SEH (persistent until changed). E.g. [2147483651] for INT3 (0x80000003). Filters exceptions while catching real crashes."}}}
+			{"ignore_exceptions", {{"type", "array"}, {"items", {{"type", "integer"}}}, {"description", "Exception codes to pass to SEH without stopping, until changed. E.g. [3221225477] for access violations the target handles, [2147483651] for INT3."}}}
 		 }}}}}),
 
 		Tool(&McpServer::ToolStepIn, "session", 0, true,
