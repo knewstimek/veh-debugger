@@ -232,6 +232,7 @@ int wmain(int argc, wchar_t** argv) {
                                 veh::IpcCommand::ProtectMemory, veh::IpcCommand::ExecuteShellcode, veh::IpcCommand::Terminate})
                     veh::SetCommandSupported(caps.commands, op);
             }
+            if (mode == L"protect-nt") veh::SetCommandSupported(caps.commands, veh::IpcCommand::ProtectMemory);
             if(importMode)veh::SetCommandSupported(caps.commands,veh::IpcCommand::ResolveImport);
             if(scanMode){veh::SetCommandSupported(caps.commands,veh::IpcCommand::ValueScan);if(mode!=L"scan-legacy")caps.flags|=veh::kCapValueScanV2;}
             if(mode==L"machine-guest-cap")caps.flags=veh::kCapNoTargetFootprint|veh::kCapGuestTarget;
@@ -1396,6 +1397,11 @@ int wmain(int argc, wchar_t** argv) {
             event.threadId = 77; event.address = 0x1000;
             event.breakpointId = fixtureBreakpointId ? fixtureBreakpointId : 7;
             if (!send(pipe, static_cast<uint32_t>(veh::IpcEvent::BreakpointHit), &event, sizeof(event))) break;
+        } else if (mode == L"protect-nt" && command == veh::IpcCommand::ProtectMemory) {
+            // As a hypervisor backend: every method is one NtProtectVirtualMemory.
+            veh::ProtectMemoryResponse response{}; response.oldProtection = PAGE_READWRITE;
+            response.method = veh::ProtectMemoryMethod::Nt;
+            if (!reply(pipe, header.command, response)) break;
         } else if (failMode && (command == veh::IpcCommand::WriteMemory || command == veh::IpcCommand::AllocateMemory ||
                    command == veh::IpcCommand::FreeMemory || command == veh::IpcCommand::ProtectMemory ||
                    command == veh::IpcCommand::ExecuteShellcode || command == veh::IpcCommand::Terminate)) {

@@ -1635,7 +1635,7 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 			 }}}}}),
 
 		Tool(&McpServer::ToolProtectMemory, "memory", 0, true,
-			{{"name", "veh_protect_memory"}, {"description", "Change page protection inside the target and return the previous protection. Select VirtualProtect, ntdll NtProtectVirtualMemory, or the copied direct-syscall stub; syscall falls back to nt when unavailable."},
+			{{"name", "veh_protect_memory"}, {"description", "Change page protection inside the target and return the previous protection. Select VirtualProtect, ntdll NtProtectVirtualMemory, or the copied direct-syscall stub; syscall falls back to nt when unavailable, and a hypervisor backend uses nt for every method. When the method used is not the requested one, the result has requested_method and note."},
 			 {"inputSchema", {{"type", "object"}, {"properties", {
 				{"address", {{"type", "string"}, {"description", "Start address. Accepts hex, decimal, or module+RVA."}}},
 				{"size", {{"type", "integer"}, {"minimum", 1}, {"description", "Region size in bytes"}}},

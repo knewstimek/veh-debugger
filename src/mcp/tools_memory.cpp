@@ -450,9 +450,14 @@ json McpServer::ToolProtectMemory(const json& args) {
 			{"code", code}, {"method", methodName(result.method)}};
 	}
 
-	return {{"address", HexAddr(address)}, {"size", size},
+	json reply = {{"address", HexAddr(address)}, {"size", size},
 		{"protection", ProtectText(protection)}, {"old_protection", ProtectText(result.oldProtection)},
 		{"method", methodName(result.method)}};
+	if (result.method != method) {
+		reply["requested_method"] = methodText;
+		reply["note"] = "The backend used method " + std::string(methodName(result.method)) + " instead of the requested " + methodText;
+	}
+	return reply;
 }
 
 bool McpServer::ParseRangeArgs(const json& args, uint64_t& start, uint64_t& end, std::string& error) {

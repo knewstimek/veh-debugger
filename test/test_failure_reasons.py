@@ -43,9 +43,18 @@ def run(directory):
             assert "not confirmed" in result["error"], result
             assert client.tool("veh_threads").get("threads") is not None
             assert client.tool("veh_detach").get("success")
+
+        # A method the backend replaced is named in the result, not only in `method`.
+        attach("protect-nt")
+        for method in ("api", "nt", "syscall"):
+            result = client.tool("veh_protect_memory", {"address": "0x2000", "size": 4096, "protection": "rx", "method": method})
+            assert result.get("method") == "nt" and result.get("old_protection") == "rw", result
+            replaced = method != "nt"
+            assert (result.get("requested_method") == method) == replaced and ("note" in result) == replaced, result
+        assert client.tool("veh_detach").get("success")
     finally:
         client.close(terminate_target=False)
-    print("PASS failure reasons shown only when selected and well-formed; failed Terminate keeps the session")
+    print("PASS failure reasons shown only when selected and well-formed; failed Terminate keeps the session; replaced protect method named")
 
 
 if __name__ == "__main__":
