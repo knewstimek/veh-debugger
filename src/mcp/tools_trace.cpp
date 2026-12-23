@@ -175,6 +175,9 @@ json McpServer::ToolTraceRegister(const json& args) {
 
 json McpServer::ToolTraceMemory(const json& args) {
 	if (!session_.IsAttached()) return {{"error", NotAttachedMessage()}};
+	if (args.contains("operation")) return ToolMemoryTrace(args);
+	for (const auto* key : {"ranges", "trace_id", "cursor", "max", "max_page_passes"})
+		if (args.contains(key)) return {{"error", std::string(key) + " needs operation (status, start, read or stop)"}};
 
 	std::string addrStr = args.value("address", "");
 	if (addrStr.empty()) return {{"error", "address is required"}};
@@ -183,21 +186,27 @@ json McpServer::ToolTraceMemory(const json& args) {
 	if (!ParseAddress(addrStr, addr)) return {{"error", "invalid address format"}};
 
 	int size = JsonInt(args, "size", 4);
-	if (size != 1 && size != 2 && size != 4 && size != 8) return {{"error", "size must be 1, 2, 4, or 8"}};
+	// A backend that keeps memory traces collects from any bytes of one page, reads alone included.
+	const bool anyRange = args.contains("duration_ms") && session_.GetBackendInfo().reported &&
+		session_.GetBackendInfo().Supports(IpcCommand::QueryMemoryTrace);
+	if (anyRange ? size < 1 || size > 4096 : size != 1 && size != 2 && size != 4 && size != 8)
+		return {{"error", anyRange ? "size must be 1 to 4096" : "size must be 1, 2, 4, or 8"}};
 
 	if (args.contains("duration_ms")) { // collect mode: every accessing instruction, nothing stops
 		int durationMs = JsonInt(args, "duration_ms", 1000);
 		if (durationMs < 10) durationMs = 10;
 		if (durationMs > 60000) durationMs = 60000;
 		const std::string access = args.value("access", "write");
-		if (access != "write" && access != "readwrite") return {{"error", "access must be write or readwrite"}};
+		if (access != "write" && access != "readwrite" && !(anyRange && access == "read"))
+			return {{"error", anyRange ? "access must be read, write or readwrite" : "access must be write or readwrite on this backend"}};
 		int maxEntries = JsonInt(args, "max_entries", 64);
 		if (maxEntries < 1) maxEntries = 1;
 		if (maxEntries > 1024) maxEntries = 1024;
 		if (!session_.GetBackendInfo().Supports(IpcCommand::TraceMemoryCollect))
 			return {{"error", "duration_ms (collect mode) is not supported by this backend"}};
 		auto c = session_.TraceMemoryCollect(addr, static_cast<uint32_t>(size), static_cast<uint32_t>(durationMs),
-			access == "write" ? kTraceAccessWrite : (kTraceAccessWrite | kTraceAccessRead), static_cast<uint32_t>(maxEntries));
+			access == "write" ? kTraceAccessWrite : access == "read" ? kTraceAccessRead : (kTraceAccessWrite | kTraceAccessRead),
+			static_cast<uint32_t>(maxEntries));
 		if (!c.ok) return {{"error", c.error}};
 		static const char* const kRegs[16] = { "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
 			"r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };

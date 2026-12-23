@@ -536,7 +536,7 @@ VM 세션 안에서 `veh_processes`로 찾고, `veh_attach(target_scope="guest",
 | `veh_disassemble` | `address, count?, threadId?, address_bits?` | 현재 정지 모드 자동 선택, 그 밖은 프로세스 비트수. 선택 인자 둘은 함께 사용 불가. 결과에 `addressBits` 표시 (Zydis) |
 | `veh_exception_info` | - | 마지막 예외 정보 조회 |
 | `veh_trace_register` | `threadId, register, mode?, value?, max_steps?` | 레지스터 변화 추적 (DLL 내부 스텝 루프, IPC 오버헤드 0) |
-| `veh_trace_memory` | `address, size?, timeout_ms?, duration_ms?, access?, max_entries?` | 기본은 첫 쓰기 감지. `duration_ms` 지정 시 쓰기 또는 읽기·쓰기 접근 횟수 수집 |
+| `veh_trace_memory` | `address?, size?, timeout_ms?, duration_ms?, access?, max_entries?, operation?, ranges?, max_page_passes?, trace_id?, cursor?, max?` | 기본은 첫 쓰기 감지. `duration_ms` 지정 시 쓰기 또는 읽기·쓰기 접근 횟수 수집. 지원하는 백엔드에서는 `operation`으로 여러 범위를 오래 추적 |
 | `veh_resolve_imports` | `threadId, addresses, max_steps?, follow_exceptions?, system_only?, target_modules?` | 난독화 import 일괄 해석 (thunk -> DLL 스텝 추적, 최대 2000개) |
 | `veh_batch` | `steps, inputs?, input_variable?, stop_on_error?` | 다중 명령 일괄 실행 및 동일 세션의 입력별 순차 실행. 결과 참조, 제어 흐름, 입력별 status/count/첫 실패/trace artifact 요약을 반환한다. |
 | `veh_trace_callers` | `mode?, operation?, address?, duration_sec?, duration_ms?, trace_id?, scope?, stack_bytes?, max_hits?, max_page_passes?, filters?, buffer_records?, buffer_bytes?, cursor?, max?, output_file?` | 기본 `standard`는 호출자별 횟수 수집(`duration_ms` 우선). `detour`는 [계측·요약·페이지](docs/INSTRUMENTATION.md), `detailed`는 [hit 시점 레지스터·스택 원본, 커널 함수, 필터·한도·파일 내보내기](docs/CALLER_CAPTURE_PROTOCOL.md). 별도 모드는 백엔드 지원 필요. 기본 VEH만 재개·정지하며 detour/detailed는 실행 상태 유지. 전체 스택 복원은 보장하지 않음 |
@@ -569,6 +569,25 @@ VEH 수집은 하드웨어 데이터 중단점 슬롯 하나를 사용하며 주
 `addressIs="next_instruction"`으로 표시됩니다. 첫 적중의 레지스터도 실행 후
 상태입니다. 모든 적중의 컨텍스트를 보존하는 대신 해당 위치별 횟수를 집계합니다.
 외부 백엔드에서 이 모드를 사용하려면 `TraceMemoryCollect` 구현이 필요합니다.
+
+**메모리 추적** (`operation="status"`에서 `available`인 백엔드만 가능하며, 기본 VEH DLL은 제공하지 않음)
+
+`operation="start"`는 `ranges`를 최대 16개까지 한 번에 감시하고 바로 반환합니다.
+아무것도 정지하지 않습니다. 커널 주소는 모든 프로세스와 시스템 스레드에서 감시합니다.
+`read`는 추적 중에도 쓸 수 있으며, 접근한 명령마다 한 항목으로 횟수, 첫 접근의
+PID/TID, 레지스터, 스택 상위 8개 값과 시각, 마지막 접근 시각을 보여 줍니다.
+`stop` 뒤에도 결과를 읽을 수 있습니다. `duration_ms`는 기본 60000이고 0이면 `stop`까지
+계속합니다. 이런 백엔드에서는 `duration_ms` 수집에도 `access="read"`와 4KB 페이지
+하나를 넘지 않는 임의의 `size`를 쓸 수 있습니다.
+
+```json
+{"operation":"start","duration_ms":3600000,"ranges":[{"address":"0xFFFFF80012348020","size":16,"access":"read"}]}
+{"operation":"read","trace_id":"70"}
+```
+
+감시하는 페이지를 쓰는 명령은 어느 바이트를 쓰든 느려집니다. `read`의 `pagePasses`가
+그 횟수이고, `max_page_passes`로 범위별 한도를 둘 수 있습니다.
+규약: [메모리 추적](docs/MEMORY_TRACE_PROTOCOL.md).
 
 **시스템 이벤트와 숨은 훅** (OS 아래에서 도는 하이퍼바이저 백엔드가 현재 `target_scope`에서 제공할 때만 동작하며, 아니면 백엔드 이름과 범위를 담아 사용 불가로 응답. 연결한 프로세스의 PID를 자동으로 채우지 않으므로 `pid`를 직접 전달)
 

@@ -12,7 +12,11 @@
 
 - `veh_trace_callers` with `mode=detailed` records kernel function entries (`scope=kernel`) from every process and system thread, on backends that support version 2 of the capture protocol. There it also keeps several captures at once, reads records while a capture runs, reports the thread and page table of each hit, runs for up to 24 hours and can stop on a page-pass limit (`max_page_passes`). Older backends keep the previous limits and refuse the new options.
 
+- `veh_trace_memory` with `operation` runs a memory trace on backends that support it: `start` watches up to 16 ranges for up to 24 hours without stopping anything, kernel addresses in every process and system thread, `read` lists the accessing instructions while it runs, and `stop` keeps the result. Each instruction has its hit count, the PID/TID, registers, top 8 stack values and time of its first access, and the time of its last. On such a backend, collection with `duration_ms` also accepts `access=read` and any size within one 4 KB page.
+
 ### Fixed
+
+- A `veh_trace_memory` collection that the backend refuses says why, when the backend gives its reason, instead of only `backend execution error`.
 
 - A system tool refused in a hypervisor backend session no longer says to attach with a hypervisor backend. The error names the connected backend and its scope, and in VM scope says how to attach to a guest process instead.
 

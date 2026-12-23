@@ -1979,15 +1979,25 @@ std::vector<McpServer::ToolDef> McpServer::BuildAllToolsList() {
 		 }}, {"required", json::array({"threadId", "register"})}}}}),
 
 		Tool(&McpServer::ToolTraceMemory, "trace", 0, true,
-			{{"name", "veh_trace_memory"}, {"description", "Without duration_ms: resume and return the first write with old/new values. With duration_ms: resume and collect location counts, first-hit thread/registers and dropped_hits without per-hit stops; requires backend support. VEH uses one HW slot and reports post-access IP (addressIs=next_instruction) and registers."},
+			{{"name", "veh_trace_memory"}, {"description", "Without duration_ms: resume and return the first write with old/new values. With duration_ms: resume and collect location counts, first-hit thread/registers and dropped_hits without per-hit stops; requires backend support. VEH uses one HW slot and reports post-access IP (addressIs=next_instruction) and registers. With operation (backend support, see status): start watches many ranges, kernel addresses in every process included, for up to hours without stopping anything; read lists the accessing instructions while it runs, each with the first access's PID/TID, registers, stack and time."},
 		 {"inputSchema", {{"type", "object"}, {"properties", {
-			{"address", {{"type", "string"}, {"description", "Memory address to watch (hex or module+RVA)"}}},
-			{"size", {{"type", "integer"}, {"enum", json::array({1, 2, 4, 8})}, {"description", "Bytes watched (default 4); VEH collection requires size alignment"}}},
+			{"address", {{"type", "string"}, {"description", "Memory address to watch (hex or module+RVA); required without operation"}}},
+			{"size", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}, {"description", "Bytes watched (default 4): 1, 2, 4 or 8, aligned for VEH collection; any size within one 4 KB page when collecting on a backend with operation support"}}},
 			{"timeout_ms", {{"type", "integer"}, {"description", "First-write wait (default 10000, clamped 100..60000 ms); ignored with duration_ms"}}},
 			{"duration_ms", {{"type", "integer"}, {"description", "Selects collection (clamped 10..60000 ms); omit for first-write mode"}}},
-			{"access", {{"type", "string"}, {"enum", json::array({"write", "readwrite"})}, {"description", "Collection only: write (default) or combined readwrite; no read-only or per-hit classification"}}},
-			{"max_entries", {{"type", "integer"}, {"description", "Collection locations retained (default 64, clamped 1..1024); omitted locations' hits count in dropped_hits"}}}
-		 }}, {"required", json::array({"address"})}}}}),
+			{"access", {{"type", "string"}, {"enum", json::array({"write", "readwrite", "read"})}, {"description", "Collection only: write (default) or combined readwrite; read alone needs a backend with operation support"}}},
+			{"max_entries", {{"type", "integer"}, {"description", "Locations retained (collection: default 64, clamped 1..1024; start: default 1024, up to maxEntries in status); omitted locations' hits count in dropped_hits"}}},
+			{"operation", {{"type", "string"}, {"enum", json::array({"status", "start", "read", "stop"})}, {"description", "Memory trace that outlives this call. start takes ranges, duration_ms (default 60000, 0 = until stop), max_entries, max_page_passes; read takes trace_id, cursor, max; stop takes trace_id and keeps the result readable"}}},
+			{"ranges", {{"type", "array"}, {"minItems", 1}, {"maxItems", 16}, {"items", {{"type", "object"}, {"properties", {
+				{"address", {{"type", "string"}}}, {"size", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}, {"default", 8}}},
+				{"access", {{"type", "string"}, {"enum", json::array({"read", "write", "readwrite"})}, {"default", "read"}}}
+			}}, {"required", json::array({"address"})}, {"additionalProperties", false}}},
+				{"description", "start: ranges within one 4 KB page each; several may share a page"}}},
+			{"max_page_passes", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295u}, {"default", 0}, {"description", "start: ends a range (state page_passes) after this many instructions used its page; 0 = no limit. pagePasses in read shows the count, which is the trace's cost"}}},
+			{"trace_id", {{"type", "string"}, {"description", "read/stop: exact ID from start"}}},
+			{"cursor", {{"type", "string"}, {"description", "read: exact returned nextCursor, default 0. Instructions keep their place while the trace runs; their order says nothing about time"}}},
+			{"max", {{"type", "integer"}, {"minimum", 0}, {"maximum", 64}, {"default", 32}, {"description", "read: instructions returned; 0 = counters only"}}}
+		 }}}}}),
 
 		Tool(&McpServer::ToolResolveImports, "trace", 0, true,
 			{{"name", "veh_resolve_imports"}, {"description", "Resolve obfuscated/packed imports by single-stepping from thunk addresses until RIP enters a loaded DLL. Returns API names (module!function) for each thunk. Backend failures return errors; unresolved entries remain per-thunk results. Processes up to 2000 imports in a single call. With follow_exceptions=true, passes non-single-step exceptions (INT3, AV, PRIV_INSTRUCTION) to SEH handlers while keeping trace active -- enables resolving exception-based obfuscated thunks (Themida, VMProtect style). Thread must be stopped at a breakpoint."},

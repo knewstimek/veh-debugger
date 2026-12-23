@@ -396,6 +396,8 @@ public:
 	};
 	TraceCollectResult TraceMemoryCollect(uint64_t address, uint32_t size, uint32_t durationMs, uint8_t access,
 		uint32_t maxEntries);
+	// One request of memory_trace_protocol.h. false: `error` says why, with the backend's reason.
+	bool MemoryTrace(IpcCommand command, const void* request, uint32_t size, std::vector<uint8_t>& reply, std::string& error);
 
 	// Import resolution: step from thunk until RIP enters a DLL
 	struct ImportEntry {

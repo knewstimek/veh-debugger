@@ -499,7 +499,7 @@ The table below documents the complete public tool surface. Treat the running se
 | `veh_disassemble` | `address, count?, threadId?, address_bits?` | Automatic current-stop mode, process width elsewhere; optional overrides are mutually exclusive. Returns `addressBits` (Zydis) |
 | `veh_exception_info` | - | Last exception info |
 | `veh_trace_register` | `threadId, register, mode?, value?, max_steps?` | Trace register changes (DLL-internal step loop, zero IPC overhead) |
-| `veh_trace_memory` | `address, size?, timeout_ms?, duration_ms?, access?, max_entries?` | First-write detection by default; `duration_ms` selects write or combined read/write collection |
+| `veh_trace_memory` | `address?, size?, timeout_ms?, duration_ms?, access?, max_entries?, operation?, ranges?, max_page_passes?, trace_id?, cursor?, max?` | First-write detection by default; `duration_ms` selects write or combined read/write collection; `operation` runs a long trace of many ranges on supporting backends |
 | `veh_resolve_imports` | `threadId, addresses, max_steps?, follow_exceptions?, system_only?, target_modules?` | Batch-resolve obfuscated imports (step from thunk to DLL, up to 2000) |
 | `veh_batch` | `steps, inputs?, input_variable?, stop_on_error?` | Execute commands and repeat them sequentially per input in one session, with references/control flow plus per-input status, counts, first failure, trace summaries, and artifact metadata. |
 | `veh_trace_callers` | `mode?, operation?, address?, duration_sec?, duration_ms?, trace_id?, scope?, stack_bytes?, max_hits?, max_page_passes?, filters?, buffer_records?, buffer_bytes?, cursor?, max?, output_file?` | Default standard caller counts (`duration_ms` wins). Detour adds [instrumentation summaries/pages](docs/INSTRUMENTATION.md); detailed adds [hit-time registers/raw stacks, kernel functions, filters, limits and file export](docs/CALLER_CAPTURE_PROTOCOL.md). Optional modes require backend support. Standard VEH resumes/pauses; detour/detailed preserve execution state. Complete stack unwinding is not guaranteed |
@@ -533,6 +533,25 @@ size-aligned addresses. `instructionAddress` is the **post-access IP**, marked
 Results aggregate counts by that location, rather than retain every hit's context.
 This is VEH hardware-breakpoint collection; external backends must implement
 `TraceMemoryCollect` to support it.
+
+**Memory traces** (backends that show `available` in `operation="status"`; the built-in VEH DLL does not)
+
+`operation="start"` watches up to 16 `ranges` at once and returns immediately.
+Nothing stops. A kernel address is watched in every process and system thread.
+`read` works while the trace runs and lists each accessing instruction once, with
+its hit count, the first access's PID/TID, registers, top 8 stack values and time,
+and the time of the last access. `stop` keeps the result readable. `duration_ms`
+defaults to 60000; 0 runs until `stop`. On such a backend, collection with
+`duration_ms` also accepts `access="read"` and any `size` within one 4 KB page.
+
+```json
+{"operation":"start","duration_ms":3600000,"ranges":[{"address":"0xFFFFF80012348020","size":16,"access":"read"}]}
+{"operation":"read","trace_id":"70"}
+```
+
+Every instruction that uses a watched page runs slower, whichever bytes it uses.
+`pagePasses` in `read` counts them; `max_page_passes` ends a range at a limit.
+Contract: [memory trace](docs/MEMORY_TRACE_PROTOCOL.md).
 
 > **Non-stop inspection (no target stop required)**: `veh_read_memory` / `veh_read_pointer_chain` / `veh_write_memory` / `veh_dump_memory` / `veh_disassemble` / `veh_modules` / `veh_memory_map` / `veh_protect_memory` / `veh_search_memory` / `veh_value_scan` / `veh_symbolize` / `veh_display_type` work while the target is **running** (serviced by a dedicated pipe thread inside the DLL -- other threads are never frozen). You don't need a breakpoint or a detach/attach round-trip to read live values during GUI interaction. In contrast, `veh_registers` / `veh_stack_trace` / `veh_enum_locals` / `veh_step_*` need a thread context, so they only work when stopped at a breakpoint or after `veh_pause`.
 

@@ -52,6 +52,8 @@ void PrintUsage() {
         "  mode=detailed: hit-time registers/raw stack, thread, filters and limits on supported process backends.\n"
         "  Detailed scope=kernel records a kernel function's entries from every process; status shows support.\n"
         "  Detailed workflow: status/start/stop/read/export; no implicit resume/pause or complete-unwind guarantee.\n"
+        "  Memory: veh_trace_memory operation=status/start/read/stop watches ranges for hours on supported backends,\n"
+        "  kernel addresses in every process; read shows each accessing instruction while it runs.\n"
         "  Threads: veh_threads defaults to list; action=freeze|thaw|terminate requires explicit threadId (thaw ID0 releases all).\n"
         "  Terminate is forceful, backend-dependent and direct/batch only.\n"
         "  Page watches: veh_set_data_breakpoint(method=page) on local VEH; no DR slots, best_effort coverage.\n"

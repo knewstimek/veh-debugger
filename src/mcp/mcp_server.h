@@ -174,6 +174,7 @@ private:
 	json ToolBatch(const json& args);
 	json ToolTraceRegister(const json& args);
 	json ToolTraceMemory(const json& args);
+	json ToolMemoryTrace(const json& args); // ToolTraceMemory with an operation
 	json ToolResolveImports(const json& args);
 	json ToolTraceCalls(const json& args);
 	json ToolTraceBasicBlocks(const json& args);

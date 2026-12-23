@@ -27,6 +27,7 @@ template<class T> bool reply(HANDLE pipe, uint32_t command, const T& value) { re
 
 #include "hardware_trace_fixture.h"
 #include "caller_capture_fixture.h"
+#include "memory_trace_fixture.h"
 
 int wmain(int argc, wchar_t** argv) {
     std::wstring name, mode, readyEvent, launchRequest, requestLog;
@@ -79,6 +80,7 @@ int wmain(int argc, wchar_t** argv) {
         } catch(...) {return 2;}
     }
     callerfixture::Capture callerCapture(mode);
+    memoryfixture::Trace memoryTrace(mode);
     const bool machineMode=mode.rfind(L"machine",0)==0;
     const bool vmMode=mode.rfind(L"vm",0)==0||machineMode;uint32_t vmState=2,detachFailures=0;
     uint32_t continueRequests = 0, pauseRequests = 0, resolveRequests = 0;
@@ -220,7 +222,7 @@ int wmain(int argc, wchar_t** argv) {
                     veh::SetCommandSupported(caps.commands, op);
             }
             caps.flags |= veh::kCapNoTargetFootprint | (mode == L"host-cap" || mode == L"host-trace" || mode == L"hardware-host" || mode == L"host-late-reply" ? 0 : machineMode ? veh::kCapVirtualMachineTarget : veh::kCapGuestTarget);
-            if (failMode) {
+            if (failMode || memoryTrace.enabled()) {
                 const uint32_t supported = mode == L"fail-legacy" ? 0u : veh::kCapFailureReasonV1;
                 if (!veh::SelectRegisterContext(bytes.data(), static_cast<uint32_t>(bytes.size()), failureSelection,
                         &failureSelection, supported)) {
@@ -263,6 +265,10 @@ int wmain(int argc, wchar_t** argv) {
                 for (auto op : {veh::IpcCommand::QueryBranchTrace, veh::IpcCommand::StartBranchTrace,
                                 veh::IpcCommand::StopBranchTrace, veh::IpcCommand::ReadBranchTrace})
                     veh::SetCommandSupported(caps.commands, op);
+            if(memoryTrace.enabled())
+                for(auto op:{veh::IpcCommand::QueryMemoryTrace,veh::IpcCommand::StartMemoryTrace,veh::IpcCommand::StopMemoryTrace,
+                    veh::IpcCommand::ReadMemoryTrace,veh::IpcCommand::TraceMemoryCollect})
+                    veh::SetCommandSupported(caps.commands,op);
             if(callerCapture.enabled()&&mode!=L"cc-no-caps")
                 for(auto op:{veh::IpcCommand::QueryCallerCapture,veh::IpcCommand::StartCallerCapture,
                     veh::IpcCommand::StopCallerCapture,veh::IpcCommand::ReadCallerCapture})
@@ -751,6 +757,8 @@ int wmain(int argc, wchar_t** argv) {
                 if(!reply(pipe,static_cast<uint32_t>(veh::IpcEvent::ValueScanProgress),event))break;
             }
             if(!reply(pipe,header.command,response))break;
+        } else if(memoryTrace.handles(command)) {
+            if(!memoryTrace.handle(pipe,header.command,bytes))break;
         } else if(callerCapture.handles(command)) {
             if(!callerCapture.handle(pipe,header.command,bytes))break;
         } else if (instrumentationMode && command == veh::IpcCommand::QueryInstrumentation) {
@@ -854,7 +862,7 @@ int wmain(int argc, wchar_t** argv) {
         } else if (mode==L"path-wide-limits" && command==veh::IpcCommand::IsThreadStopped) {
             if (!reply(pipe, header.command, veh::IsThreadStoppedResponse{veh::IpcStatus::Ok, 1})) break;
         } else if (command == veh::IpcCommand::GetTargetInfo) {
-            veh::GetTargetInfoResponse info{veh::IpcStatus::Ok, veh::IpcTargetScope::Guest, pid, (hardwareMode || mode==L"launch-64" || (callerCapture.enabled()&&mode!=L"cc-x86")) ? 64u : 32u};
+            veh::GetTargetInfoResponse info{veh::IpcStatus::Ok, veh::IpcTargetScope::Guest, pid, (hardwareMode || mode==L"launch-64" || memoryTrace.enabled() || (callerCapture.enabled()&&mode!=L"cc-x86")) ? 64u : 32u};
             if(mode==L"launch-wrong-pid")++info.pid;
             if(mode == L"hardware-host") info.scope = veh::IpcTargetScope::Host;
             if(machineMode){info.scope=veh::IpcTargetScope::VirtualMachine;info.pid=0;info.addressBits=0;}

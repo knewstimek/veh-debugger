@@ -118,6 +118,10 @@ enum class IpcCommand : uint32_t {
 	TraceMemoryCollect     = 0x0075,  // every instruction touching an address for a while, without stopping
 	TraceHardwareCapabilities = 0x0076,
 	TraceBasicBlocksHardware = 0x0077,
+	QueryMemoryTrace       = 0x0078,  // memory_trace_protocol.h: like TraceMemoryCollect, read while it runs
+	StartMemoryTrace       = 0x0079,
+	StopMemoryTrace        = 0x007A,
+	ReadMemoryTrace        = 0x007B,
 
 	// System inspection: machine-wide state outside the target process. Only
 	// backends running below the OS serve these; others answer Unsupported.
@@ -788,7 +792,7 @@ struct TraceMemoryCollectRequest {
 	uint64_t address;
 	uint32_t size;        // bytes watched (a DR backend: 1, 2, 4 or 8)
 	uint32_t durationMs;
-	uint8_t  access;      // kTraceAccessWrite, or kTraceAccessWrite | kTraceAccessRead
+	uint8_t  access;      // kTraceAccess* bits (a DR backend cannot watch reads alone)
 	uint8_t  reserved[3];
 	uint32_t maxEntries;  // distinct instructions kept (0: backend default)
 };
@@ -2166,7 +2170,7 @@ enum class IpcBackend : uint32_t { VehDll = 0, Hypervisor = 1 };
 constexpr uint32_t kCapPageBreakpointV1 = 1u << 11; //VEH-only guard/TF watches
 constexpr uint32_t kCapRegisterContextV1 = 1u << 10;
 constexpr uint32_t kCapRegisterValidityV1 = 1u << 12; // opt-in partial contexts; see GetRegistersResponseV1
-constexpr uint32_t kCapFailureReasonV1 = 1u << 13; // opt-in suffix on failed Memory/Execute replies
+constexpr uint32_t kCapFailureReasonV1 = 1u << 13; // opt-in suffix on failed replies, see FailureReasonV1
 constexpr uint32_t kCapStopIdentityV1 = 1u << 9; // opt-in hold identity and atomic ContinueIfStopped
 constexpr uint32_t kCapBasicTraceLazy = 1u << 8; // wire12 lazy decode, cache budget and 64-bit steps
 constexpr uint32_t kCapValueScanV2 = 1u << 7; // transactional disk/undo and event-driven async value scans
@@ -2216,7 +2220,8 @@ struct GetCapabilitiesResponse {
 };
 
 // Only after selecting kCapFailureReasonV1: a failed WriteMemory, AllocateMemory,
-// FreeMemory, ProtectMemory or ExecuteShellcode response keeps its legacy prefix
+// FreeMemory, ProtectMemory, ExecuteShellcode, TraceMemoryCollect or
+// StartMemoryTrace response keeps its legacy prefix
 // and appends this header followed by size printable ASCII bytes (no NUL).
 // size may be zero when the backend has no concrete reason. Successful replies
 // and connections that did not select the flag keep their exact legacy shape.

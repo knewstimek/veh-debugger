@@ -5,6 +5,7 @@
 #include "common/logger.h"
 #include "common/ipc_response_validation.h"
 #include "common/guest_launch_startup.h"
+#include "common/memory_trace_protocol.h"
 #include <sstream>
 #include <algorithm>
 #include <cstring>
@@ -2155,8 +2156,11 @@ DebugSession::TraceCollectResult DebugSession::TraceMemoryCollect(uint64_t addre
 	req.maxEntries = maxEntries;
 	std::vector<uint8_t> respData;
 	if (!ReceiveBackendReply(IpcCommand::TraceMemoryCollect, &req, sizeof(req), respData,
-		"TraceMemoryCollect", result.error, static_cast<int>(durationMs) + 10000))
+		"TraceMemoryCollect", result.error, static_cast<int>(durationMs) + 10000)) {
+		if (const auto reason = FailureReason(respData, sizeof(TraceMemoryCollectResponse)); !reason.empty())
+			result.error += ": " + reason;
 		return result;
+	}
 	if (respData.size() < sizeof(TraceMemoryCollectResponse)) return result;
 	TraceMemoryCollectResponse head{};
 	memcpy(&head, respData.data(), sizeof(head));
@@ -2170,6 +2174,14 @@ DebugSession::TraceCollectResult DebugSession::TraceMemoryCollect(uint64_t addre
 	if (!result.entries.empty())
 		memcpy(result.entries.data(), respData.data() + sizeof(head), result.entries.size() * sizeof(TraceMemoryCollectEntry));
 	return result;
+}
+
+bool DebugSession::MemoryTrace(IpcCommand command, const void* request, uint32_t size, std::vector<uint8_t>& reply,
+	std::string& error) {
+	// Start and Stop hold the target briefly for every range.
+	if (ReceiveBackendReply(command, request, size, reply, "Memory trace", error, 30000)) return true;
+	if (const auto reason = FailureReason(reply, sizeof(memorytrace::Response)); !reason.empty()) error += ": " + reason;
+	return false;
 }
 
 // --- Import resolution ---

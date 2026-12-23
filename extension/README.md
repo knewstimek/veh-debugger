@@ -157,6 +157,13 @@ post-access. External backends must implement the collection command; capability
 flags do not report numeric breakpoint capacities. Backends may return `LimitReached`
 when full; breakpoint tools then report no free slot so an existing breakpoint can be removed.
 
+With `operation`, `veh_trace_memory` runs a memory trace on backends whose
+`operation="status"` shows `available` (the built-in VEH DLL does not). `start` watches up
+to 16 `ranges`, kernel addresses in every process included, for up to 24 hours without
+stopping anything. `read` works while it runs and lists each accessing instruction with its
+hit count and the first access's PID/TID, registers, stack values and time. See the
+[memory trace guide](https://github.com/knewstimek/veh-debugger/blob/master/docs/MEMORY_TRACE_PROTOCOL.md).
+
 `veh_value_scan` reuses the existing MCP tool for async first/next, disk-backed
 candidates and undo of both addresses and comparison values. Large sets return counts;
 up to 32 candidates are listed automatically. Completion/progress uses
