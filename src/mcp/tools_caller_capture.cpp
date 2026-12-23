@@ -188,8 +188,9 @@ json McpServer::ToolCallerCapture(const json& args) {
     if(!Decimal(args,"cursor",0,cursor)||!U32(args,"max",0,256,maximum))
         return {{"error","cursor must be an exact decimal string and max must be 0..256"}};
 
-    // One monotonic operation clock. It never supplies capture timestamps.
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(operation=="export"?60:5);
+    // One monotonic operation clock. It never supplies capture timestamps. Each
+    // exchange has its own bound, which the transport raises for a guest or remote backend.
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     const auto& info=session_.GetBackendInfo();
     const auto supports=[&](IpcCommand c){return info.reported&&info.Supports(c);};
     const auto exchange=[&](IpcCommand c,const void* request,uint32_t size,std::vector<uint8_t>& bytes,json& error) {

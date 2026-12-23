@@ -846,6 +846,7 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
                 alias: {"path": backend, "target_scope": "guest", "args": ["--metadata", mode], "detach_timeout_ms": 300}
                 for alias, mode in (("silent", "silent-detach"), ("late", "late-detach"))}
             profile["backends"]["host"] = {"path": backend, "target_scope": "host", "args": ["--metadata", "host-cap"], "allow_launch": True}
+            profile["backends"]["slow-reply"] = {"path": backend, "target_scope": "host", "args": ["--metadata", "host-late-reply"]}
             runner_profile.write_text(json.dumps(profile), encoding="utf-8")
             runner = subprocess.Popen([str(BIN / "veh-remote-runner.exe"), "--profile", str(runner_profile)],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
@@ -853,12 +854,19 @@ try{$pin=([BitConverter]::ToString($hash.ComputeHash($cert.RawData))).Replace('-
             runner_reader = threading.Thread(target=read_runner, daemon=True)
             runner_reader.start()
             assert b"listening" in runner_lines.get(timeout=15)
-            mappings = {alias: {"target_scope": "host" if alias == "host" else "guest", "remote": {
+            mappings = {alias: {"target_scope": "host" if alias in ("host", "slow-reply") else "guest", "remote": {
                 "address": "127.0.0.1", "port": port, "certificate_sha256": pin, "token_file": str(token_path),
-                "backend": alias, "timeout_ms": 20000}} for alias in ("silent", "late", "host")}
+                "backend": alias, "timeout_ms": 20000}} for alias in ("silent", "late", "host", "slow-reply")}
             table.write_text(json.dumps(mappings), encoding="utf-8")
             lifecycle_checks(client, runner, directory, target_handles, port, pin, token)
             passed("missing/late detach replies, rapid reconnect and dead-agent replacement")
+            # A network link can lose a few seconds: this first reply takes 4.
+            slow = client.tool("veh_attach", {"backend": "slow-reply", "pid": os.getpid()}, timeout=25)
+            assert slow.get("success"), slow
+            paused = client.tool("veh_pause", {"threadId": 77}, timeout=15)
+            assert paused.get("success"), ("a remote reply after 4 seconds was given up", paused)
+            assert client.tool("veh_detach").get("success")
+            passed("a reply that takes 4 seconds still arrives")
             dll_lifecycle_checks(directory, target_handles, clients)
             passed("real VEH DLL preserves delayed-read Detach and Shutdown acknowledgements")
         finally:

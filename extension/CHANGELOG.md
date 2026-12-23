@@ -22,6 +22,8 @@
 
 - A `veh_trace_callers` reply with `mode=detailed` whose records went to a file says so in `note`. `nextCursor` was already past those records, so a reader that did not look at `output_file` skipped them.
 
+- Requests to a remote backend wait at least 30 seconds for the reply, as those to a local guest backend already did. They gave up after 3 seconds, so a short stall of the network failed them, and later requests of the same kind were refused until the late reply came.
+
 - `veh-remote-runner` no longer drops the connection right after a command that ran about as long as its idle limit (15 seconds by default). The limit now counts from the end of the command, because the frontend sends no heartbeat while a command runs.
 
 - When a backend does not confirm its cleanup, the `veh_detach` message says that the target, or its VM, may still be paused. `backendCleanupConfirmed` is `false` there, as before.

@@ -311,7 +311,7 @@ bool DapServer::AttachGuestAgent(const Request& req, std::string& error) {
 		return false;
 	}
 	CloseHandle(process.hThread);
-	ipcTransport_ = std::make_unique<PipeClient>(pipe, 30000);
+	ipcTransport_ = std::make_unique<PipeClient>(pipe, PipeClient::kAgentMinimumTimeoutMs);
 	auto abort = [&] {
 		ipcTransport_->Disconnect();
 		ipcTransport_ = std::make_unique<PipeClient>();

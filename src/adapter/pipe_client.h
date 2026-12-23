@@ -16,10 +16,13 @@ namespace veh {
 
 class PipeClient : public IIpcTransport {
 public:
+	// The least time any exchange with a guest backend, or with a backend on
+	// another machine, waits. A guest backend pauses the VM and runs guest-owned
+	// calls; a network link can lose a few seconds (seen on a wireless one).
+	static constexpr int kAgentMinimumTimeoutMs = 30000;
 	// Empty = the VEH DLL pipe of the target; otherwise the exact pipe name an
 	// out-of-process backend was told to serve.
-	// minimumTimeoutMs: a floor for every exchange (a guest backend pauses the
-	// VM and runs guest-owned calls; its first command can take seconds).
+	// minimumTimeoutMs: a floor for every exchange.
 	explicit PipeClient(std::wstring pipeName = {}, int minimumTimeoutMs = 0)
 		: pipeName_(std::move(pipeName)), minimumTimeoutMs_(minimumTimeoutMs) {}
 	uint32_t PeerProcessId() const override;

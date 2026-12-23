@@ -96,9 +96,8 @@ DebugSession::~DebugSession() {
 
 void DebugSession::UseTransport(const std::wstring& pipeName, int minimumTimeoutMs) {
 	if (pipeName == transportPipe_ && !ipcTransport_->IsRemote()) return;
-	// A guest backend's pipe (named) gets the DAP adapter's 30 s floor: it
-	// pauses the VM and runs guest-owned calls (live: a WoW64 stack walk with
-	// page fault-ins outlasted the 3 s default and returned no frames).
+	// Live: a WoW64 stack walk with page fault-ins outlasted the 3 s default
+	// of a guest backend's exchange and returned no frames.
 	ipcTransport_ = std::make_unique<PipeClient>(pipeName, minimumTimeoutMs);
 	transportPipe_ = pipeName;
 }
@@ -153,7 +152,7 @@ bool DebugSession::ConnectExternalAgent(uint32_t pid, const ExternalAgent& agent
 		running = externalAgents_.emplace(pid, RunningAgent{agent.path, pipe, pi.dwProcessId,
 			agent.args, agent.guestTarget, agent.vmTarget, std::move(process)}).first;
 	}
-	UseTransport(running->second.pipe, (agent.guestTarget || agent.vmTarget) ? 30000 : 0);
+	UseTransport(running->second.pipe, (agent.guestTarget || agent.vmTarget) ? PipeClient::kAgentMinimumTimeoutMs : 0);
     auto* pipe = dynamic_cast<PipeClient*>(ipcTransport_.get());
     const bool connected = pipe && pipe->ConnectToPeer(pid, agent.guestLaunchBootstrap ? 180000 : 5000, running->second.process.get());
     if (!connected) {

@@ -87,6 +87,9 @@ interval. It is sent in OpenWork; the runner drops a connection idle for 1.5
 intervals outside a synchronous command, counted from the last input or the end of
 the last command, and the frontend after 3 silent intervals.
 
+Every request waits at least 30 seconds for its reply, like one to a local guest
+backend, so a link that stalls for a few seconds does not fail it.
+
 For the bridge use `target_scope: "guest"` and `remote.backend: "vm-guest"`.
 A VM-wide entry instead uses `target_scope: "vm"` in both profiles; attach without
 a PID. Profiles cannot combine `path` with `remote` or override remote `agent_args`.
