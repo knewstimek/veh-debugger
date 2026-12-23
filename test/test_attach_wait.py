@@ -54,6 +54,8 @@ def main():
                 if not batch:
                     invalid = client.tool("veh_attach", {**options, "attachPollIntervalMs": 0})
                     assert "positive integer" in invalid.get("error", ""), invalid
+                    external = client.tool("veh_attach", {"pid": 4, "agent": str(target), "attachTimeoutMs": 100})
+                    assert external.get("error", "").startswith("attachTimeoutMs"), external
                     start = time.monotonic()
                     expired = client.tool("veh_attach", {
                         **options, "attachTimeoutMs": 100, "attachPollIntervalMs": 5000

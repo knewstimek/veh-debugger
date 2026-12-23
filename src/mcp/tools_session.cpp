@@ -419,7 +419,7 @@ json McpServer::ToolDetach(const json& args) {
     ClearRunUntil("detached", session_.LastDetachBackendConfirmed());
     operationPid_ = 0;
 	if (!session_.LastDetachBackendConfirmed())
-		return {{"success", true}, {"message", "Session cleared; backend cleanup acknowledgement unavailable"},
+		return {{"success", true}, {"message", "Session cleared, but the backend did not confirm its cleanup; the target, or its VM, may still be paused"},
 			{"backendCleanupConfirmed", false}};
 	return {{"success", true}, {"message", "Detached"}};
 }

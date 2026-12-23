@@ -41,7 +41,8 @@ bool AttachWait::Parse(const nlohmann::json& args, const char* pidKey, bool loca
 	if (!hasName && !args.contains("attachTimeoutMs") && !args.contains("attachPollIntervalMs"))
 		return true;
 	if (!local) {
-		error = "Process-name attach is supported only by the local VEH debugger";
+		error = hasName ? "Process-name attach is supported only by the local VEH debugger" :
+			"attachTimeoutMs and attachPollIntervalMs belong to processName attach with the local VEH debugger; omit them here";
 		return false;
 	}
 	if (!hasName || !args["processName"].is_string() || args.contains(pidKey)) {
