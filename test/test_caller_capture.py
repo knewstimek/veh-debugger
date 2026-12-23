@@ -36,7 +36,7 @@ def artifact(value, owned):
     data = path.read_bytes()
     assert str(len(data)) == receipt["size"]
     assert hashlib.sha256(data).hexdigest() == receipt["sha256"]
-    assert value["storage_completed"] and "records" not in value
+    assert value["storage_completed"] and "records" not in value and "output_file" in value["note"]
     return data
 
 

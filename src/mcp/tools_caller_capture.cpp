@@ -466,6 +466,8 @@ json McpServer::ToolCallerCapture(const json& args) {
             WriteTraceOutputFile(path,format,result);
         if(!written.success)return {{"error",written.error},{"trace_id",result["trace_id"]},{"storage_completed",false}};
         result.erase("records");
+        // nextCursor is past them all the same: a reader must not skip the file.
+        result["note"]="The records are in output_file, not in this reply";
         result["storage_completed"]=true;
         result["output_file"]={{"path",written.path},{"format",written.format},{"size",std::to_string(written.size)},{"sha256",written.sha256}};
     }

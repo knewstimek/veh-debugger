@@ -144,7 +144,7 @@ handler occurrence만 필요하면 `target_window={address,occurrence,before_ste
 
 ### 상세 호출 기록(MCP)
 
-`veh_trace_callers(mode="detailed", operation="status")`로 현재 대상 아키텍처에서 사용 가능한지 먼저 확인한다. 지원하는 백엔드에서는 `start`에 함수 진입점 `address`, `stack_bytes`, 정확한 십진 문자열 `max_hits`, `duration_ms`와 레지스터 `filters`를 지정할 수 있다. 반환된 문자열 `trace_id`로 `stop`한 뒤 `read`에 `max=64`처럼 양수를 지정해 페이지를 보거나 `export`로 전체 기록을 JSON/JSONL 파일에 저장한다. `read`의 기본 `max=0`은 요약만 반환한다. 다음 페이지에는 문자열 `nextCursor`를 `cursor`로 전달하며, 큰 페이지는 파일 receipt로 반환될 수 있다. 파일 경로는 `output_file={path,format}`으로 선택하며 보존·정리는 호출자가 담당한다.
+`veh_trace_callers(mode="detailed", operation="status")`로 현재 대상 아키텍처에서 사용 가능한지 먼저 확인한다. 지원하는 백엔드에서는 `start`에 함수 진입점 `address`, `stack_bytes`, 정확한 십진 문자열 `max_hits`, `duration_ms`와 레지스터 `filters`를 지정할 수 있다. 반환된 문자열 `trace_id`로 `stop`한 뒤 `read`에 `max=64`처럼 양수를 지정해 페이지를 보거나 `export`로 전체 기록을 JSON/JSONL 파일에 저장한다. `read`의 기본 `max=0`은 요약만 반환한다. 다음 페이지에는 문자열 `nextCursor`를 `cursor`로 전달하며, 64 KB가 넘는 페이지는 파일로 저장된다. 그 응답에는 `records`가 없고 `output_file`만 있으며 `nextCursor`는 이미 그 뒤를 가리키므로, 파일을 읽어야 기록이 빠지지 않는다. 파일 경로는 `output_file={path,format}`으로 선택하며 보존·정리는 호출자가 담당한다.
 
 `status`의 `protocol_version`이 2인 백엔드에서는 `scope="kernel"`로 커널 함수의 진입도 기록한다. 이때는 어느 프로세스나 시스템 스레드가 불렀든 기록하고, 기록마다 실행 중이던 스레드의 PID·TID를 남긴다. 읽지 못한 스레드는 `null`이다. 여러 곳을 동시에 기록할 수 있고(`maxCaptures`), 멈추지 않고도 `read`로 지금까지의 기록을 볼 수 있다. 함수가 든 4 KiB 페이지가 자주 실행되면 그만큼 느려지므로 `max_page_passes`로 상한을 둘 수 있다. 상한에 닿으면 그 기록만 끝나고 대상은 계속 실행된다.
 

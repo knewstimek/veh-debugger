@@ -155,7 +155,8 @@ Export reads every immutable page into a host artifact, bounded by a single
 60-second monotonic deadline and256 MiB serialized record budget. It never loops
 over live target memory. Optional output_file chooses a new, non-overwriting
 path; otherwise generate a temporary artifact. Large read JSON above64KiB also
-returns an artifact. Receipts distinguish storage_completed from capture
+returns an artifact; that reply has no records, and its note says so, while
+nextCursor is already past them. Receipts distinguish storage_completed from capture
 incomplete; file creation does not make an incomplete capture complete.
 The caller owns returned artifacts and their retention.
 

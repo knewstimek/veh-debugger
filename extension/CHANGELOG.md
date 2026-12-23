@@ -20,6 +20,8 @@
 
 - `veh_trace_callers` with `mode=detailed` no longer rejects a whole page or export because the thread of one record had already ended. Its `tid` is `null`.
 
+- A `veh_trace_callers` reply with `mode=detailed` whose records went to a file says so in `note`. `nextCursor` was already past those records, so a reader that did not look at `output_file` skipped them.
+
 ## 1.3.1 - 2026-12-05
 
 ### Added
